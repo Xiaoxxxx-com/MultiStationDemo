@@ -1,5 +1,6 @@
 using System.Windows;
 using MultiStation.Platform.Security;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -15,7 +16,7 @@ public partial class RegisterAdminWindow : Window
     {
         if (!string.Equals(TxtPassword.Password, TxtConfirm.Password, StringComparison.Ordinal))
         {
-            TxtError.Text = "两次输入的密码不一致。";
+            TxtError.Text = Loc.T("两次输入的密码不一致。");
             TxtConfirm.Clear();
             TxtConfirm.Focus();
             return;

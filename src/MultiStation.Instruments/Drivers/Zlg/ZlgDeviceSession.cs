@@ -11,4 +11,8 @@ public static class ZlgDeviceSession
     /// <summary>占用指定设备；返回的句柄在测试结束时释放。</summary>
     public static IDisposable Hold(string? deviceModel, int deviceIndex) =>
         ZlgDeviceLease.Acquire(ZlgCanApi.ResolveDeviceType(deviceModel), deviceIndex);
+
+    /// <summary>当前设备的通道引用数；0 表示设备已关闭，用于日志与现场排查。</summary>
+    public static int ReferenceCount(string? deviceModel, int deviceIndex) =>
+        ZlgDeviceLease.ReferenceCount(ZlgCanApi.ResolveDeviceType(deviceModel), deviceIndex);
 }

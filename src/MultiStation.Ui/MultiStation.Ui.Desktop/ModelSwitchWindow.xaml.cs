@@ -1,31 +1,50 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
-using MultiStation.Instruments.Drivers.Itech;
 using MultiStation.Platform.Core.Production;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
 /// <summary>
-/// 机种切换与维护：左侧机种列表，右侧编辑该机种的 ECU 烧录参数。
+/// 机种切换与维护：左侧机种列表，右侧编辑该机种的 ECU 烧录参数，
+/// 下方维护壳体码规则（扫码后按规则自动切换到对应配方）。
 /// 点击“切换使用”后主界面当前机种随之变化。
 /// </summary>
 public partial class ModelSwitchWindow : Window
 {
     private readonly ModelProfileStore _store;
     private readonly List<ModelProfile> _models;
+    private readonly ObservableCollection<ShellCodeRuleRow> _ruleRows = [];
     private bool _loading;
 
     public ModelSwitchWindow(ModelProfileStore store, ModelProfile? current)
     {
         InitializeComponent();
         _store = store;
-        _models = [.. store.Load()];
+        _models = [.. store.Load().Where(model => !model.RecipeOnly)];
 
         var index = current is null ? 0 : _models.FindIndex(m => m.Name == current.Name);
         RefreshList(index < 0 ? null : _models[index].Name);
+
+        var runOptions = TestRunOptions.Load();
+        ChkSimulateSlave.IsChecked = runOptions.SimulateSlave;
+        ChkShellCodePokaYoke.IsChecked = runOptions.ShellCodePokaYoke;
+
+        RuleList.ItemsSource = _ruleRows;
+        LoadShellRulesToEditor();
     }
+
+    /// <summary>模拟从机开关属于运行选项，保存在 test-run.json，开始测试时生效。</summary>
+    private void OnSimulateSlaveChanged(object sender, RoutedEventArgs e) =>
+        (TestRunOptions.Load() with { SimulateSlave = ChkSimulateSlave.IsChecked == true }).Save();
+
+    /// <summary>壳体码防错开关属于运行选项，保存在 test-run.json，开始测试时生效。</summary>
+    private void OnShellCodePokaYokeChanged(object sender, RoutedEventArgs e) =>
+        (TestRunOptions.Load() with { ShellCodePokaYoke = ChkShellCodePokaYoke.IsChecked == true }).Save();
 
     /// <summary>点击“切换使用”后返回选中的机种。</summary>
     public ModelProfile? SelectedModel { get; private set; }
@@ -50,43 +69,25 @@ public partial class ModelSwitchWindow : Window
         var model = _models[index];
         var isFlash = model.Kind == ModelKind.Flash;
         _loading = true;
-        TxtKind.Text = isFlash ? "ECU 烧录机种" : "通用测试机种";
+        TxtKind.Text = isFlash ? Loc.T("ECU 烧录机种") : Loc.T("通用测试机种");
         TxtKindHint.Visibility = isFlash ? Visibility.Collapsed : Visibility.Visible;
         FlashParamGrid.Visibility = isFlash ? Visibility.Visible : Visibility.Collapsed;
         TxtName.IsEnabled = !isFlash;
         TxtName.Text = model.Name;
-        TxtFirmware.Text = model.FirmwarePath ?? string.Empty;
         TxtDeviceIndex.Text = model.CanDeviceIndex.ToString(CultureInfo.InvariantCulture);
         CmbDeviceModel.SelectedIndex =
             model.CanDeviceModel.Equals("200U", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-        TxtChannelIndex.Text = model.CanChannelIndex.ToString(CultureInfo.InvariantCulture);
-        CmbMode.SelectedIndex = model.IsCanFd ? 1 : 0;
-        TxtBaud.Text = model.BaudRate.ToString(CultureInfo.InvariantCulture);
-        TxtDataBaud.Text = model.DataBaudRate.ToString(CultureInfo.InvariantCulture);
-        TxtRequestId.Text = $"0x{model.RequestId:X3}";
-        TxtResponseId.Text = $"0x{model.ResponseId:X3}";
-        TxtAddress.Text = $"0x{model.MemoryAddress:X8}";
-        TxtSecurityLevel.Text = model.SecurityLevel.ToString(CultureInfo.InvariantCulture);
-        TxtFingerprint.Text = model.Fingerprint;
-        ChkErase.IsChecked = model.EraseMemory;
-        TxtPowerPort.Text = model.PowerSupplyPort ?? string.Empty;
-        TxtPowerVoltage.Text = model.PowerVoltage > 0
-            ? model.PowerVoltage.ToString("0.###", CultureInfo.InvariantCulture)
-            : string.Empty;
-        TxtPowerCurrent.Text = model.PowerCurrentLimit.ToString("0.###", CultureInfo.InvariantCulture);
-        TxtPowerSerial.Text = string.IsNullOrWhiteSpace(model.PowerSerialSettings)
-            ? It6322aPowerSupply.DefaultSerialSettings
-            : model.PowerSerialSettings;
         TxtReportDirectory.Text = model.ReportDirectory ?? string.Empty;
         TxtReportFileName.Text = string.IsNullOrWhiteSpace(model.ReportFileNamePattern)
             ? FlashReport.DefaultFileNamePattern
             : model.ReportFileNamePattern;
-        CmbPowerChannel.SelectedIndex = model.PowerChannel == 2 ? 1 : 0;
         TxtBatSuccessCodes.Text = string.IsNullOrWhiteSpace(model.BatSuccessExitCodes)
             ? "0"
             : model.BatSuccessExitCodes;
         TxtUdsInterval.Text = model.UdsRequestIntervalMs.ToString(CultureInfo.InvariantCulture);
         TxtUdsRetry.Text = model.UdsRetryCount.ToString(CultureInfo.InvariantCulture);
+        ChkHalTest.IsChecked = model.HalTestEnabled;
+        TxtHalCount.Text = Math.Max(1, model.HalTestCount).ToString(CultureInfo.InvariantCulture);
         TxtRemark.Text = model.Remark ?? string.Empty;
         TxtError.Text = string.Empty;
         _loading = false;
@@ -114,12 +115,24 @@ public partial class ModelSwitchWindow : Window
         try
         {
             var model = CollectForm(index);
+            var shellRules = CollectShellRules();
             _models[index] = model;
             _store.Save(_models);
+            try
+            {
+                shellRules.Save();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                TxtError.Foreground = System.Windows.Media.Brushes.Firebrick;
+                TxtError.Text = Loc.F("壳体码规则保存失败：{0}", ex.Message);
+                return false;
+            }
+
             RefreshList(model.Name);
             if (showMessage)
             {
-                TxtError.Text = "已保存";
+                TxtError.Text = Loc.T("已保存");
                 TxtError.Foreground = System.Windows.Media.Brushes.SeaGreen;
             }
 
@@ -140,38 +153,32 @@ public partial class ModelSwitchWindow : Window
         var name = existing.Kind == ModelKind.Flash ? existing.Name : TxtName.Text.Trim();
         if (name.Length == 0)
         {
-            throw new FormatException("机种名称不能为空");
+            throw new FormatException(Loc.T("机种名称不能为空"));
         }
 
-        var deviceIndex = (int)ParseNumber(TxtDeviceIndex.Text, "CAN 设备序号", 99);
-        var channelIndex = (int)ParseNumber(TxtChannelIndex.Text, "通道序号", 99);
-        var baud = ParseNumber(TxtBaud.Text, "仲裁波特率", 5_000_000);
-        var dataBaud = ParseNumber(TxtDataBaud.Text, "数据波特率", 8_000_000);
-        var requestId = ParseNumber(TxtRequestId.Text, "请求 ID", 0x1FFF_FFFF);
-        var responseId = ParseNumber(TxtResponseId.Text, "响应 ID", 0x1FFF_FFFF);
-        var udsInterval = ParseNumber(TxtUdsInterval.Text, "诊断间隔", 60_000);
-        var udsRetry = ParseNumber(TxtUdsRetry.Text, "诊断重试次数", 100);
-        var address = ParseNumber(TxtAddress.Text, "烧录地址", 0xFFFF_FFFF);
-        var securityLevel = ParseNumber(TxtSecurityLevel.Text, "安全等级", 0xFF);
-        var serialSettings = string.IsNullOrWhiteSpace(TxtPowerSerial.Text)
-            ? It6322aPowerSupply.DefaultSerialSettings
-            : TxtPowerSerial.Text.Trim();
-        // 保存前先校验串口参数格式，避免烧录时才发现配置错误
-        It6322aPowerSupply.ParseSettings(serialSettings);
+        var deviceIndex = (int)ParseNumber(TxtDeviceIndex.Text, Loc.T("CAN 设备序号"), 99);
+        var udsInterval = ParseNumber(TxtUdsInterval.Text, Loc.T("诊断间隔"), 60_000);
+        var udsRetry = ParseNumber(TxtUdsRetry.Text, Loc.T("诊断重试次数"), 100);
+        var halEnabled = existing.Kind == ModelKind.Flash && ChkHalTest.IsChecked == true;
+        var halCount = (int)ParseNumber(TxtHalCount.Text, Loc.T("HAL 连续测试次数"), 10_000);
+        if (halEnabled && halCount < 1)
+        {
+            throw new FormatException(Loc.T("HAL 连续测试次数至少为 1"));
+        }
 
         return new ModelProfile
         {
             Kind = existing.Kind,
             Name = name,
-            FirmwarePath = string.IsNullOrWhiteSpace(TxtFirmware.Text) ? null : TxtFirmware.Text.Trim(),
+            FirmwarePath = existing.FirmwarePath,
             CanDeviceIndex = deviceIndex,
             CanDeviceModel = CmbDeviceModel.SelectedIndex == 1 ? "200U" : "400U",
-            CanChannelIndex = channelIndex,
-            CanMode = CmbMode.SelectedIndex == 1 ? "fd" : "classic",
-            BaudRate = baud,
-            DataBaudRate = dataBaud,
-            RequestId = (int)requestId,
-            ResponseId = (int)responseId,
+            CanChannelIndex = existing.CanChannelIndex,
+            CanMode = existing.CanMode,
+            BaudRate = existing.BaudRate,
+            DataBaudRate = existing.DataBaudRate,
+            RequestId = existing.RequestId,
+            ResponseId = existing.ResponseId,
             UdsRequestIntervalMs = (int)udsInterval,
             UdsRetryCount = (int)udsRetry,
             CcuRequestId = existing.CcuRequestId,
@@ -179,26 +186,92 @@ public partial class ModelSwitchWindow : Window
             FlashSequencePath = existing.FlashSequencePath,
             FactoryDataPath = existing.FactoryDataPath,
             FlashBatchPath = existing.FlashBatchPath,
-            PowerSupplyPort = string.IsNullOrWhiteSpace(TxtPowerPort.Text) ? null : TxtPowerPort.Text.Trim(),
-            PowerVoltage = ParseDouble(TxtPowerVoltage.Text, "电源电压", 0, 30),
-            PowerCurrentLimit = ParseDouble(TxtPowerCurrent.Text, "电源限流", 0.1, 3, empty: 3),
-            PowerSerialSettings = serialSettings,
-            PowerChannel = CmbPowerChannel.SelectedIndex == 1 ? 2 : 1,
+            PowerSupplyPort = existing.PowerSupplyPort,
+            PowerVoltage = existing.PowerVoltage,
+            PowerCurrentLimit = existing.PowerCurrentLimit,
+            PowerSerialSettings = existing.PowerSerialSettings,
+            PowerChannel = existing.PowerChannel,
             BatSuccessExitCodes = string.IsNullOrWhiteSpace(TxtBatSuccessCodes.Text)
                 ? "0"
                 : TxtBatSuccessCodes.Text.Trim(),
+            HalTestEnabled = halEnabled,
+            HalTestCount = Math.Max(1, halCount),
             ReportDirectory = string.IsNullOrWhiteSpace(TxtReportDirectory.Text)
                 ? null
                 : TxtReportDirectory.Text.Trim(),
             ReportFileNamePattern = string.IsNullOrWhiteSpace(TxtReportFileName.Text)
                 ? FlashReport.DefaultFileNamePattern
                 : TxtReportFileName.Text.Trim(),
-            MemoryAddress = address,
-            SecurityLevel = (byte)securityLevel,
-            Fingerprint = TxtFingerprint.Text.Trim(),
-            EraseMemory = ChkErase.IsChecked == true,
+            MemoryAddress = existing.MemoryAddress,
+            SecurityLevel = existing.SecurityLevel,
+            Fingerprint = existing.Fingerprint,
+            EraseMemory = existing.EraseMemory,
             Remark = string.IsNullOrWhiteSpace(TxtRemark.Text) ? null : TxtRemark.Text.Trim(),
         };
+    }
+
+    /// <summary>把配置文件中的壳体码规则读进编辑区。</summary>
+    private void LoadShellRulesToEditor()
+    {
+        var rules = ShellCodeRules.Load();
+        TxtRuleStart.Text = rules.SegmentStart.ToString(CultureInfo.InvariantCulture);
+        TxtRuleLength.Text = rules.SegmentLength.ToString(CultureInfo.InvariantCulture);
+        _ruleRows.Clear();
+        foreach (var rule in rules.Rules)
+        {
+            _ruleRows.Add(new ShellCodeRuleRow { Segment = rule.Segment, RecipeName = rule.RecipeName });
+        }
+    }
+
+    /// <summary>从编辑区收集壳体码规则；标识内容长度必须与标识长度一致，否则无法命中。</summary>
+    private ShellCodeRules CollectShellRules()
+    {
+        var start = (int)ParseNumber(TxtRuleStart.Text, Loc.T("壳体码起始位"), 9999);
+        var length = (int)ParseNumber(TxtRuleLength.Text, Loc.T("壳体码标识长度"), 9999);
+        if (start < 1)
+        {
+            throw new FormatException(Loc.T("壳体码起始位至少为 1"));
+        }
+
+        if (length < 1)
+        {
+            throw new FormatException(Loc.T("壳体码标识长度至少为 1"));
+        }
+
+        var rules = new List<ShellCodeRule>();
+        foreach (var row in _ruleRows)
+        {
+            var segment = row.Segment.Trim();
+            var recipeName = row.RecipeName.Trim();
+            if (segment.Length == 0 && recipeName.Length == 0)
+            {
+                continue;
+            }
+
+            if (segment.Length == 0 || recipeName.Length == 0)
+            {
+                throw new FormatException(Loc.T("壳体码规则的标识内容与对应机种都不能为空"));
+            }
+
+            if (segment.Length != length)
+            {
+                throw new FormatException(Loc.F("壳体码标识内容长度必须为 {0}：{1}", length, segment));
+            }
+
+            rules.Add(new ShellCodeRule { Segment = segment, RecipeName = recipeName });
+        }
+
+        return new ShellCodeRules { SegmentStart = start, SegmentLength = length, Rules = rules };
+    }
+
+    private void OnAddShellRule(object sender, RoutedEventArgs e) => _ruleRows.Add(new ShellCodeRuleRow());
+
+    private void OnDeleteShellRule(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).Tag is ShellCodeRuleRow row)
+        {
+            _ruleRows.Remove(row);
+        }
     }
 
     private static uint ParseNumber(string text, string field, uint max)
@@ -206,7 +279,7 @@ public partial class ModelSwitchWindow : Window
         var value = text.Trim();
         if (value.Length == 0)
         {
-            throw new FormatException($"{field}不能为空");
+            throw new FormatException(Loc.F("{0}不能为空", field));
         }
 
         uint parsed;
@@ -218,12 +291,12 @@ public partial class ModelSwitchWindow : Window
         }
         catch (Exception ex) when (ex is FormatException or OverflowException)
         {
-            throw new FormatException($"{field}格式不正确（可填十进制或 0x 开头十六进制）");
+            throw new FormatException(Loc.F("{0}格式不正确（可填十进制或 0x 开头十六进制）", field));
         }
 
         if (parsed > max)
         {
-            throw new FormatException($"{field}超出允许范围（最大 {max}）");
+            throw new FormatException(Loc.F("{0}超出允许范围（最大 {1}）", field, max));
         }
 
         return parsed;
@@ -240,7 +313,7 @@ public partial class ModelSwitchWindow : Window
         if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
             || parsed < min || parsed > max)
         {
-            throw new FormatException($"{field}格式不正确（范围 {min}～{max}）");
+            throw new FormatException(Loc.F("{0}格式不正确（范围 {1}～{2}）", field, min, max));
         }
 
         return parsed;
@@ -248,7 +321,7 @@ public partial class ModelSwitchWindow : Window
 
     private void OnAddModel(object sender, RoutedEventArgs e)
     {
-        var model = new ModelProfile { Name = $"新机种{_models.Count + 1}" };
+        var model = new ModelProfile { Name = Loc.F("新机种{0}", _models.Count + 1) };
         _models.Add(model);
         _store.Save(_models);
         RefreshList(model.Name);
@@ -268,14 +341,14 @@ public partial class ModelSwitchWindow : Window
         if (selected.Kind == ModelKind.Flash)
         {
             TxtError.Foreground = System.Windows.Media.Brushes.Firebrick;
-            TxtError.Text = "ECU 烧录机种为内置机种，不可删除";
+            TxtError.Text = Loc.T("ECU 烧录机种为内置机种，不可删除");
             return;
         }
 
         if (_models.Count(model => model.Kind == ModelKind.Test) <= 1)
         {
             TxtError.Foreground = System.Windows.Media.Brushes.Firebrick;
-            TxtError.Text = "至少保留一个通用测试机种";
+            TxtError.Text = Loc.T("至少保留一个通用测试机种");
             return;
         }
 
@@ -298,23 +371,9 @@ public partial class ModelSwitchWindow : Window
         DialogResult = true;
     }
 
-    private void OnBrowseFirmware(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "选择烧录文件",
-            Filter = "固件文件 (*.bin;*.hex)|*.bin;*.hex|所有文件 (*.*)|*.*",
-        };
-
-        if (dialog.ShowDialog(this) == true)
-        {
-            TxtFirmware.Text = dialog.FileName;
-        }
-    }
-
     private void OnBrowseReportDirectory(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "选择烧录报告目录" };
+        var dialog = new OpenFolderDialog { Title = Loc.T("选择烧录报告目录") };
         if (dialog.ShowDialog(this) == true)
         {
             TxtReportDirectory.Text = dialog.FolderName;
@@ -322,4 +381,12 @@ public partial class ModelSwitchWindow : Window
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => DialogResult = false;
+}
+
+/// <summary>壳体码规则编辑行：与编辑区的文本框双向绑定。</summary>
+public sealed class ShellCodeRuleRow
+{
+    public string Segment { get; set; } = string.Empty;
+
+    public string RecipeName { get; set; } = string.Empty;
 }

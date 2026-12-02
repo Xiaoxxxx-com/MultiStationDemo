@@ -16,12 +16,20 @@
     <!-- 批处理脚本 -->
     <Content Include="..\..\..\Script\Bat\**\*" Link="Script\Bat\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
-    <!-- AutoLoader 刷写工具及其配置、刷写文件，发布时整体带上 -->
-    <Content Include="..\..\..\Flash\**\*" Link="Flash\%(RecursiveDir)%(Filename)%(Extension)"
+    <!-- AutoLoader 刷写工具：只带 NP12/NP13 与启动批处理、出厂数据，避免打包历史版本目录 -->
+    <Content Include="..\..\..\Flash\FlashConfig.ini;..\..\..\Flash\NP12.bat;..\..\..\Flash\NP13.bat"
+             Link="Flash\%(Filename)%(Extension)"
              CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
-    <!-- ZLG 的 zlgcan.dll 放在程序根目录，DllImport 才能直接加载 -->
-    <Content Include="..\..\..\Flash\NP12\zlgcan.dll" Link="zlgcan.dll"
+    <Content Include="..\..\..\Flash\NP12\**\*" Link="Flash\NP12\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\..\Flash\NP13\**\*" Link="Flash\NP13\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
+    <!-- ZLG 驱动与 kerneldlls 一起发布到程序根目录，脱离本机 ZCANPRO 安装也能打开 CAN 卡；
+         开发期不复制（体积约 25MB），运行时仍可使用本机 ZCANPRO 的驱动 -->
+    <Content Include="Zlg\zlgcan.dll" Link="zlgcan.dll"
+             CopyToOutputDirectory="Never" CopyToPublishDirectory="Always" />
+    <Content Include="Zlg\kerneldlls\**\*" Link="kerneldlls\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="Never" CopyToPublishDirectory="Always" />
   </ItemGroup>
 
   <PropertyGroup>

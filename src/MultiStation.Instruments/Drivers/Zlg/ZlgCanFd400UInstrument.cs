@@ -70,6 +70,15 @@ public sealed class ZlgCanFd400UInstrument(
     /// <summary>已发送报文数量。</summary>
     public int SentCount { get; private set; }
 
+    /// <summary>实际加载的 zlgcan.dll 完整路径；未打开时为 null，便于现场排查驱动版本。</summary>
+    public string? LoadedDriverPath => _api?.LoadedPath;
+
+    /// <summary>当前设备句柄；未打开或已释放时为 0。</summary>
+    public uint DeviceHandle => _deviceHandle;
+
+    /// <summary>当前通道句柄；未打开或已关闭时为 0。</summary>
+    public uint ChannelHandle => _channelHandle;
+
     public ZlgCanMode Mode => _mode;
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
@@ -84,34 +93,32 @@ public sealed class ZlgCanFd400UInstrument(
         _deviceHandle = _lease.Handle;
 
         // 内置 120Ω 终端电阻，对应 ZCANPRO 的「终端电阻：使能」
-        var terminalEnabled = _terminalResistor
-            && _api.SetValue(
-                _deviceHandle,
-                string.Create(CultureInfo.InvariantCulture, $"{_channelIndex}/terminal_resistor"),
-                "1") != 0;
+        var terminalEnabled = _terminalResistor;
+        if (terminalEnabled)
+        {
+            // ZLG 属性名本身拼写为 initenal_resistance；旧驱动版本用 terminal_resistor，两个都写
+            ApplyDeviceSetting("initenal_resistance", "1");
+            ApplyDeviceSetting("terminal_resistor", "1");
+        }
 
         var isoFd = false;
         if (_mode == ZlgCanMode.CanFd)
         {
-            // 显式使用 ISO CAN FD（与 ZCANPRO 默认一致）；部分驱动版本默认非 ISO，ECU 会丢弃报文
-            isoFd = _api.SetValue(
-                _deviceHandle,
-                string.Create(CultureInfo.InvariantCulture, $"{_channelIndex}/canfd_standard"),
-                "1") != 0;
-            SetBaudRateOrThrow("canfd_abit_baud_rate", _abitBaudRate);
-            SetBaudRateOrThrow("canfd_dbit_baud_rate", _dbitBaudRate);
+            ApplyDeviceSetting("protocol", "1");
+            // 显式使用 ISO CAN FD（ZLG 属性定义：0=ISO、1=非 ISO），否则部分 ECU 会丢弃报文
+            ApplyDeviceSetting("canfd_standard", "0");
+            ApplyDeviceSetting("canfd_abit_baud_rate", _abitBaudRate);
+            ApplyDeviceSetting("canfd_dbit_baud_rate", _dbitBaudRate);
+            isoFd = true;
             InitCanFdChannel();
         }
         else
         {
-            // 不同驱动版本对经典 CAN 波特率属性支持不同：先尝试 baud_rate，再回退 canfd_abit_baud_rate
-            if (!TrySetBaudRate("baud_rate", _abitBaudRate)
-                && !TrySetBaudRate("canfd_abit_baud_rate", _abitBaudRate))
-            {
-                ReleaseDevice();
-                throw new IOException($"设置经典 CAN 波特率失败（{_abitBaudRate}bps）");
-            }
-
+            // 通道协议必须显式切到经典 CAN，否则沿用上一次的 CAN FD 协议，报文发不出去
+            ApplyDeviceSetting("protocol", "0");
+            // 不同驱动版本对经典 CAN 波特率属性支持不同：两种属性都写一遍，由驱动取实际支持的那份
+            ApplyDeviceSetting("baud_rate", _abitBaudRate);
+            ApplyDeviceSetting("canfd_abit_baud_rate", _abitBaudRate);
             InitClassicChannel();
         }
 
@@ -130,7 +137,12 @@ public sealed class ZlgCanFd400UInstrument(
             $"{(_mode == ZlgCanMode.CanFd ? (isoFd ? "FD(ISO)" : "FD(非ISO)") : "CLASSIC")} " +
             $"{_abitBaudRate}/{_dbitBaudRate}" +
             (_mode == ZlgCanMode.CanFd && _dbitBaudRate > _abitBaudRate ? " BRS" : string.Empty) +
-            (terminalEnabled ? " TERM" : string.Empty));
+            (terminalEnabled ? " TERM" : string.Empty) +
+            $" | protocol={(_mode == ZlgCanMode.CanFd ? 1 : 0)}" +
+            $" standard={(_mode == ZlgCanMode.CanFd ? "0(ISO)" : "-")}" +
+            $" terminal={(_terminalResistor ? 1 : 0)}" +
+            $" 设备句柄=0x{_deviceHandle:X} 通道句柄=0x{_channelHandle:X}" +
+            $" 驱动={DescribeDriver()}");
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
@@ -169,9 +181,13 @@ public sealed class ZlgCanFd400UInstrument(
 
         cts?.Dispose();
 
+        var driver = DescribeDriver();
+        var deviceHandle = _deviceHandle;
+        var channelHandle = _channelHandle;
+        uint resetResult = 0;
         if (_channelHandle != 0)
         {
-            _api?.ResetCan(_channelHandle);
+            resetResult = _api?.ResetCan(_channelHandle) ?? 0;
             _channelHandle = 0;
         }
 
@@ -185,9 +201,11 @@ public sealed class ZlgCanFd400UInstrument(
         }
 
         SetState(InstrumentState.Disconnected);
-        RawFrameLogger.Mark(keepDevice
-            ? $"CAN 关闭 DEV{_deviceIndex} CH{_channelIndex}（保留设备）"
-            : $"CAN 关闭 DEV{_deviceIndex} CH{_channelIndex}");
+        RawFrameLogger.Mark(
+            $"CAN 关闭 DEV{_deviceIndex} CH{_channelIndex}" +
+            (keepDevice ? "（保留设备）" : "（释放设备）") +
+            $" | 通道句柄=0x{channelHandle:X} 设备句柄=0x{deviceHandle:X}" +
+            $" ResetCAN={resetResult} 驱动={driver}");
     }
 
     public Task SendAsync(CanFrame frame, CancellationToken cancellationToken = default)
@@ -248,7 +266,8 @@ public sealed class ZlgCanFd400UInstrument(
             Frame = new ZlgCanFdFrame
             {
                 CanId = CanFrameCodec.Encode(frame),
-                Len = ToFdLengthCode(frame.Data.Length),
+                // zlgcan 的 len 是实际字节数（0~64），不是 CAN FD 的 DLC 编码
+                Len = (byte)frame.Data.Length,
                 // 数据段波特率高于仲裁段时启用 BRS，FD 帧才会真正切换到数据波特率
                 Flags = _dbitBaudRate > _abitBaudRate ? CanFdBrsFlag : (byte)0,
                 Data = new byte[64],
@@ -341,7 +360,7 @@ public sealed class ZlgCanFd400UInstrument(
                 for (var i = 0u; i < count; i++)
                 {
                     var frame = buffer[i].Frame;
-                    var length = Math.Min(DecodeFdLength(frame.Len), (byte)64);
+                    var length = Math.Min(frame.Len, (byte)64);
                     var decoded = CanFrameCodec.Decode(frame.CanId, frame.Data.AsSpan(0, length));
                     RawFrameLogger.Write(true, _deviceIndex, _channelIndex, decoded, canFd: true);
                     _frames.Writer.TryWrite(decoded);
@@ -385,22 +404,20 @@ public sealed class ZlgCanFd400UInstrument(
         }
     }
 
-    private bool TrySetBaudRate(string property, uint baudRate)
+    /// <summary>
+    /// 写入通道属性。ZCAN_SetValue 的返回值不可靠（当前 zlgcan 成功写入也返回 0），
+    /// 不能据此判断成败，因此忽略返回值；参数是否生效由随后的 InitCAN/StartCAN 决定。
+    /// </summary>
+    private void ApplyDeviceSetting(string property, uint value) =>
+        ApplyDeviceSetting(property, value.ToString(CultureInfo.InvariantCulture));
+
+    private void ApplyDeviceSetting(string property, string value)
     {
         var path = string.Create(CultureInfo.InvariantCulture, $"{_channelIndex}/{property}");
-        var value = baudRate.ToString(CultureInfo.InvariantCulture);
-        return _api!.SetValue(_deviceHandle, path, value) != 0;
+        _ = _api!.SetValue(_deviceHandle, path, value);
     }
 
-    private void SetBaudRateOrThrow(string property, uint baudRate)
-    {
-        if (!TrySetBaudRate(property, baudRate))
-        {
-            ReleaseDevice();
-            throw new IOException(
-                $"设置 CAN 波特率失败（{_channelIndex}/{property}={baudRate}）");
-        }
-    }
+    private string DescribeDriver() => _api?.LoadedPath ?? "未加载";
 
     private void ReleaseDevice()
     {
@@ -449,32 +466,6 @@ public sealed class ZlgCanFd400UInstrument(
                 ? index
                 : 0;
     }
-
-    /// <summary>CAN FD 数据字节数转 ZLG 的 DLC 编码（len 字段是 DLC，不是字节数）。</summary>
-    private static byte ToFdLengthCode(int length) => length switch
-    {
-        <= 8 => (byte)length,
-        <= 12 => 9,
-        <= 16 => 10,
-        <= 20 => 11,
-        <= 24 => 12,
-        <= 32 => 13,
-        <= 48 => 14,
-        _ => 15,
-    };
-
-    /// <summary>ZLG 的 DLC 编码还原为实际数据字节数。</summary>
-    private static int DecodeFdLength(byte lengthCode) => lengthCode switch
-    {
-        <= 8 => lengthCode,
-        9 => 12,
-        10 => 16,
-        11 => 20,
-        12 => 24,
-        13 => 32,
-        14 => 48,
-        _ => 64,
-    };
 
     private static ZlgCanMode ParseMode(string address)
     {

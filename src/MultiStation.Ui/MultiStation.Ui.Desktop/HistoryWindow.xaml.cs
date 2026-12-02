@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Data;
 using Microsoft.Win32;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -20,6 +21,7 @@ public partial class HistoryWindow : Window
     public HistoryWindow(ObservableCollection<HistoryRowVm> rows)
     {
         InitializeComponent();
+        Loc.LocalizeGridHeaders(HistoryGrid);
         _rows = rows;
 
         _view = CollectionViewSource.GetDefaultView(_rows);
@@ -30,12 +32,12 @@ public partial class HistoryWindow : Window
         _rows.CollectionChanged += (_, _) => UpdateCount();
     }
 
-    private void UpdateCount() => TxtCount.Text = $"{_rows.Count} 条";
+    private void UpdateCount() => TxtCount.Text = Loc.F("{0} 条", _rows.Count);
 
     private bool PassesFilter(HistoryRowVm row)
     {
         var verdict = VerdictOptions[_verdictIndex];
-        if (verdict != "全部" && row.Verdict != verdict)
+        if (verdict != "全部" && row.VerdictKey != verdict)
         {
             return false;
         }
@@ -47,7 +49,7 @@ public partial class HistoryWindow : Window
     private void OnCycleVerdict(object sender, RoutedEventArgs e)
     {
         _verdictIndex = (_verdictIndex + 1) % VerdictOptions.Length;
-        BtnVerdict.Content = $"判定: {VerdictOptions[_verdictIndex]}";
+        BtnVerdict.Content = Loc.F("判定: {0}", Loc.T(VerdictOptions[_verdictIndex]));
         _view.Refresh();
     }
 
@@ -57,7 +59,7 @@ public partial class HistoryWindow : Window
     {
         var dialog = new SaveFileDialog
         {
-            Filter = "CSV 文件|*.csv",
+            Filter = Loc.T("CSV 文件|*.csv"),
             FileName = $"test-results-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
         };
 
@@ -67,7 +69,14 @@ public partial class HistoryWindow : Window
         }
 
         var builder = new StringBuilder();
-        builder.AppendLine("完成时间,工件号,配方,判定,节拍(ms),工位结果");
+        builder.AppendLine(string.Join(
+            ",",
+            Loc.T("完成时间"),
+            Loc.T("工件号"),
+            Loc.T("配方"),
+            Loc.T("判定"),
+            Loc.T("节拍(ms)"),
+            Loc.T("工位结果")));
         foreach (var row in _view.Cast<HistoryRowVm>())
         {
             builder.AppendLine(string.Join(
@@ -81,7 +90,12 @@ public partial class HistoryWindow : Window
         }
 
         File.WriteAllText(dialog.FileName, builder.ToString(), new UTF8Encoding(true));
-        MessageBox.Show(this, "导出完成：" + dialog.FileName, "结果追溯", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(
+            this,
+            Loc.F("导出完成：{0}", dialog.FileName),
+            Loc.T("结果追溯"),
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
     }
 
     private static string Csv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";

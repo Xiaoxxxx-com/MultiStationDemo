@@ -1,10 +1,10 @@
-﻿<Window x:Class="MultiStation.Ui.Desktop.AlarmsWindow"
+<Window x:Class="MultiStation.Ui.Desktop.AlarmsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="报警中心" Width="820" Height="520" MinWidth="640" MinHeight="360"
         WindowStartupLocation="CenterOwner"
         Background="#F4F6FA" Foreground="#1F2937"
-        FontFamily="Microsoft YaHei UI" FontSize="13">
+        FontFamily="Microsoft YaHei UI, Leelawadee UI" FontSize="13">
     <Window.Resources>
         <Style x:Key="FlatButton" TargetType="Button">
             <Setter Property="Background" Value="#F8FAFC" />
@@ -80,11 +80,11 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,10">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="报警中心" FontSize="18" FontWeight="Bold" />
-                <TextBlock x:Name="TxtCount" Text="0 条" Foreground="#6B7280" FontSize="12"
+                <TextBlock Text="{DynamicResource Loc97D2920B1F}" FontSize="18" FontWeight="Bold" />
+                <TextBlock x:Name="TxtCount" Text="{DynamicResource Loc667449F129}" Foreground="#6B7280" FontSize="12"
                            Margin="12,4,0,0" VerticalAlignment="Center" />
             </StackPanel>
-            <Button Content="清空报警" Click="OnClear" HorizontalAlignment="Right" Style="{StaticResource FlatButton}" />
+            <Button Content="{DynamicResource Loc35D038B809}" Click="OnClear" HorizontalAlignment="Right" Style="{StaticResource FlatButton}" />
         </Grid>
 
         <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="6">

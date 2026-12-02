@@ -116,9 +116,22 @@ public sealed class It6322aPowerSupply : IDisposable
     /// <summary>设置指定通道的电压与限流，然后打开输出（默认 CH1）。</summary>
     public void PowerOn(double voltageVolts, double currentLimitAmps, int channel = 1)
     {
+        Set(voltageVolts, currentLimitAmps, channel);
+        OutputOn(channel);
+    }
+
+    /// <summary>只设置指定通道的电压与限流，不改变输出状态。</summary>
+    public void Set(double voltageVolts, double currentLimitAmps, int channel = 1)
+    {
         Send(ChannelCommand(channel));
         Send(string.Create(CultureInfo.InvariantCulture, $"VOLT {voltageVolts:0.###}"));
         Send(string.Create(CultureInfo.InvariantCulture, $"CURR {currentLimitAmps:0.###}"));
+    }
+
+    /// <summary>打开指定通道输出并确认已开启。</summary>
+    public void OutputOn(int channel = 1)
+    {
+        Send(ChannelCommand(channel));
         Send("OUTP ON");
 
         var state = Query("OUTP?");

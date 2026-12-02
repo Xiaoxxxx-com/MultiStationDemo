@@ -25,21 +25,22 @@ public static class FlashSequenceLoader
 
     public static FlashSequenceDefinition Load(ModelProfile model)
     {
-        if (string.IsNullOrWhiteSpace(model.FlashSequencePath))
+        var sequencePath = AppPathResolver.ResolveFile(model.FlashSequencePath);
+        if (string.IsNullOrWhiteSpace(sequencePath))
         {
             throw new FormatException("未配置烧录序列路径");
         }
 
-        if (!File.Exists(model.FlashSequencePath))
+        if (!File.Exists(sequencePath))
         {
-            throw new FileNotFoundException($"烧录序列不存在：{model.FlashSequencePath}");
+            throw new FileNotFoundException($"烧录序列不存在：{sequencePath}");
         }
 
-        var factoryData = LoadFactoryData(model.FactoryDataPath);
+        var factoryData = LoadFactoryData(AppPathResolver.ResolveFile(model.FactoryDataPath));
         var rows = new List<TestSequenceRow>();
         var target = "MAIN";
 
-        using var archive = ZipFile.OpenRead(model.FlashSequencePath);
+        using var archive = ZipFile.OpenRead(sequencePath);
         var sharedStrings = ReadSharedStrings(archive);
 
         // 新格式：StartSeq/PreSeq/MainSeq/PostSeq/EndSeq 多工作表（18 列）
@@ -354,7 +355,7 @@ public static class FlashSequenceLoader
 
     /// <summary>
     /// 工作簿已包含 COM=CAN / COM=IT6322A 指令时完全按脚本顺序执行；
-    /// 否则自动补齐上电、电流回读、CAN 初始化与断电步骤。
+    /// 否则自动补齐 CAN 初始化步骤；电源步骤需在脚本中显式配置。
     /// </summary>
     public static IReadOnlyList<TestSequenceRow> ApplyInstrumentSteps(
         ModelProfile model,
@@ -362,15 +363,10 @@ public static class FlashSequenceLoader
     {
         if (rows.Any(row => IsInstrumentCommand(row.Command)))
         {
-            return rows;
+            return EnsureCanLifecycleSteps(model, rows);
         }
 
-        var result = new List<TestSequenceRow>(rows.Count + 4);
-        if (model.PowerVoltage > 0)
-        {
-            result.Add(CreatePowerRow(model, "InitSeq", "POWER_ON", "IT6322A 上电", "ON"));
-            result.Add(CreateCurrentMeasureRow(model));
-        }
+        var result = new List<TestSequenceRow>(rows.Count + 5);
 
         var canInserted = false;
         foreach (var row in rows)
@@ -385,13 +381,93 @@ public static class FlashSequenceLoader
             result.Add(row);
         }
 
-        if (model.PowerVoltage > 0)
+        return EnsureCanLifecycleSteps(model, result);
+    }
+
+    /// <summary>
+    /// CAN 卡与通道的生命周期都作为独立测试项：
+    /// 缺「CAN 卡开启」时在首个 CAN 指令前补一条（只打开设备，不初始化通道），
+    /// 缺「CAN 卡关闭」时在末尾补一条（关闭全部通道并释放设备）。
+    /// </summary>
+    private static List<TestSequenceRow> EnsureCanLifecycleSteps(
+        ModelProfile model,
+        IReadOnlyList<TestSequenceRow> rows)
+    {
+        // 统一显示名：CAN 卡开启 / 通道初始化 / CAN 卡关闭；电源连接/设置/启动/回读/关闭/断开
+        var normalized = rows.Select(NormalizeCanStepName).Select(NormalizePowerStepName).ToList();
+        var usesCan = normalized.Any(row =>
+            row.Command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase)
+            || row.Command.StartsWith("COM=UDS", StringComparison.OrdinalIgnoreCase));
+        if (!usesCan)
         {
-            result.Add(CreatePowerRow(model, "EndSeq", "POWER_OFF", "IT6322A 断电", "OFF"));
+            return normalized;
         }
 
-        return result;
+        var hasOpenCard = normalized.Any(row =>
+            row.Command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase)
+            && row.Command.Contains("ACTION=OPENDEVICE", StringComparison.OrdinalIgnoreCase));
+        if (!hasOpenCard)
+        {
+            var insertAt = normalized.FindIndex(row =>
+                row.Command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase)
+                || row.Command.StartsWith("COM=UDS", StringComparison.OrdinalIgnoreCase));
+            normalized.Insert(Math.Max(insertAt, 0), CreateCanOpenCardRow(model));
+        }
+
+        var alreadyCloses = normalized.Any(row =>
+            row.Command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase)
+            && row.Command.Contains("ACTION=CLOSE", StringComparison.OrdinalIgnoreCase));
+        if (!alreadyCloses)
+        {
+            normalized.Add(CreateCanCloseRow(model));
+        }
+
+        return normalized;
     }
+
+    /// <summary>把 COM=CAN 的打开卡/初始化通道/关闭统一显示成对应测试项名称。</summary>
+    private static TestSequenceRow NormalizeCanStepName(TestSequenceRow row)
+    {
+        if (!row.Command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase))
+        {
+            return row;
+        }
+
+        var name = row.Command.Contains("ACTION=CLOSE", StringComparison.OrdinalIgnoreCase) ? "CAN 卡关闭"
+            : row.Command.Contains("ACTION=OPENDEVICE", StringComparison.OrdinalIgnoreCase) ? "CAN 卡开启"
+            : "通道初始化";
+        return row.Project == name ? row : row with { Project = name };
+    }
+
+    /// <summary>把 COM=IT6322A 电源步骤统一显示成「电源连接/设置/启动/回读/关闭/断开」。</summary>
+    private static TestSequenceRow NormalizePowerStepName(TestSequenceRow row)
+    {
+        if (!row.Command.StartsWith("COM=IT6322A", StringComparison.OrdinalIgnoreCase))
+        {
+            return row;
+        }
+
+        var name = row.Command.Contains("ACTION=DISCONNECT", StringComparison.OrdinalIgnoreCase) ? "电源断开"
+            : row.Command.Contains("ACTION=OFF", StringComparison.OrdinalIgnoreCase)
+                || row.Command.Contains("OUTP=OFF", StringComparison.OrdinalIgnoreCase) ? "电源关闭"
+            : row.Command.Contains("MEAS=", StringComparison.OrdinalIgnoreCase) ? "电流回读"
+            : row.Command.Contains("ACTION=ON", StringComparison.OrdinalIgnoreCase)
+                || row.Command.Contains("OUTP=ON", StringComparison.OrdinalIgnoreCase) ? "电源启动"
+            : row.Command.Contains("ACTION=SET", StringComparison.OrdinalIgnoreCase) ? "电源设置"
+            : row.Command.Contains("ACTION=CONNECT", StringComparison.OrdinalIgnoreCase) ? "电源连接"
+            : "电源控制";
+        return row.Project == name ? row : row with { Project = name };
+    }
+
+    /// <summary>只打开 CAN 卡（设备）的测试项，不初始化任何通道。</summary>
+    private static TestSequenceRow CreateCanOpenCardRow(ModelProfile model) => new(
+        "InitSeq", "0", "CAN_OPEN", "CAN 卡开启", "Action",
+        "", "", "", "", "", "can_zlg_card0",
+        string.Create(CultureInfo.InvariantCulture,
+            $"COM=CAN,ACTION=OPENDEVICE,DEVICE={model.CanDeviceModel},INDEX={model.CanDeviceIndex}"),
+        "5000", "0", "Abort", "", "T", "T",
+        $"打开 {model.CanDeviceModel} CAN 卡并确认设备可用（不初始化通道）");
+
 
     private static bool IsInstrumentCommand(string command) =>
         command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase)
@@ -411,37 +487,23 @@ public static class FlashSequenceLoader
             $"CAN{channel} 初始化", "Action",
             "", "", "", "", "", "can_zlg_card0",
             string.Create(CultureInfo.InvariantCulture,
-                $"COM=CAN,DEVICE={model.CanDeviceModel},INDEX={model.CanDeviceIndex},CHANNEL={channel}," +
+                $"COM=CAN,ACTION=OPEN,DEVICE={model.CanDeviceModel},INDEX={model.CanDeviceIndex},CHANNEL={channel}," +
                 $"MODE={model.CanMode},BAUD={model.BaudRate},DBIT={model.DataBaudRate}," +
                 $"REQID={requestId:X},RESPID={responseId:X}"),
-            "5000", "0", "Abort", "", "T", "T", $"初始化 CAN{channel} 通道及 UDS ID");
+            "5000", "0", "Abort", "", "T", "T", $"初始化 CAN{channel} 通道及 UDS ID")
+        {
+            // 显示名统一由 NormalizeCanStepName 改为「通道初始化」
+            Project = "通道初始化",
+        };
     }
 
-    /// <summary>上电后回读产品电流，可选 MIN/MAX 判据。</summary>
-    private static TestSequenceRow CreateCurrentMeasureRow(ModelProfile model) => new(
-        "InitSeq", "2", "POWER_MEASURE", "产品电流回读", "Action",
-        "", "", "", "", "", "it6322a",
-        string.Create(CultureInfo.InvariantCulture,
-            $"COM=IT6322A,PORT={model.PowerSupplyPort},SERIAL={model.PowerSerialSettings}," +
-            $"CH={model.PowerChannel},MEAS=CURR,DELAY=500"),
-        "5000", "0", "Abort", "", "T", "T", "上电后读取 IT6322A 回读电流");
-
-    private static TestSequenceRow CreatePowerRow(
-        ModelProfile model,
-        string stage,
-        string code,
-        string project,
-        string output) => new(
-        stage, "1", code, project, "Action",
-        "", "", "", "", "", "it6322a",
-        string.Create(CultureInfo.InvariantCulture,
-            $"COM=IT6322A,PORT={model.PowerSupplyPort},SERIAL={model.PowerSerialSettings}," +
-            $"CH={model.PowerChannel},VOLT={model.PowerVoltage:0.###}," +
-            $"CURR={model.PowerCurrentLimit:0.###},OUTP={output}"),
+    /// <summary>末尾的「关闭 CAN 卡」测试项：关闭全部通道并释放设备。</summary>
+    private static TestSequenceRow CreateCanCloseRow(ModelProfile model) => new(
+        "EndSeq", "99", "CAN_CLOSE", "CAN 卡关闭", "Action",
+        "", "", "", "", "", "can_zlg_card0",
+        "COM=CAN,ACTION=CLOSE",
         "5000", "0", "Abort", "", "T", "T",
-        output == "ON"
-            ? $"按机种电压上电（CH{model.PowerChannel}）"
-            : "烧录结束关闭电源输出");
+        $"关闭全部 CAN 通道并释放 {model.CanDeviceModel}（ZCAN_CloseDevice）");
 
     /// <summary>解析配置中的连续 HEX；空白字符可分隔字节。</summary>
     public static byte[] ParseHex(string value, string fieldName, bool allowEmpty = false)

@@ -11,6 +11,9 @@ public sealed class ModelProfileStore
 {
     public const string FileName = "models.json";
 
+    /// <summary>合并后的 NP 系列烧录机种名称：NP12 / NP13 作为它的配方存在。</summary>
+    public const string NpSeriesModelName = "NP系列控制器程序烧录";
+
     private const string SelectedFileName = "selected-model.txt";
 
     private const string BatExitMigrationFile = "bat-exit-codes.migrated";
@@ -27,8 +30,7 @@ public sealed class ModelProfileStore
 
     public ModelProfileStore(string? directory = null)
     {
-        _directory = directory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiStationDemo");
+        _directory = directory ?? AppConfigPaths.Root;
         _filePath = Path.Combine(_directory, FileName);
         _selectedPath = Path.Combine(_directory, SelectedFileName);
     }
@@ -50,6 +52,8 @@ public sealed class ModelProfileStore
                     var changed = EnsureBuiltInModels(models);
                     // 老配置缺少电源参数时，按机种补齐 NP12 12V / NP13 24V
                     changed |= EnsurePowerDefaults(models);
+                    // 报告格式已改为 CSV，旧配置的 .txt 文件名自动改为 .csv
+                    changed |= EnsureCsvReportNames(models);
                     // 旧版本写入的 0 一次性升级为 0,2（AutoLoader 刷写成功可能返回 2）
                     changed |= MigrateBatExitCodes(models);
                     // 配置从其他电脑复制过来时，绝对路径按当前桌面重新定位
@@ -104,6 +108,13 @@ public sealed class ModelProfileStore
     private static bool EnsureBuiltInModels(List<ModelProfile> models)
     {
         var changed = false;
+        // NP12 / NP13 合并为一个「NP 系列控制器程序烧录」机种，二者的参数作为它的配方
+        if (!models.Any(model => model.Kind == ModelKind.Flash && model.Name == NpSeriesModelName))
+        {
+            models.Add(CreateNpSeriesModel());
+            changed = true;
+        }
+
         if (!models.Any(model => model.Kind == ModelKind.Flash && model.Name == "ECU 烧录"))
         {
             models.Add(CreateFlashModel());
@@ -122,6 +133,18 @@ public sealed class ModelProfileStore
             changed = true;
         }
 
+        // NP12 / NP13 只作为配方存在，不再出现在机种切换列表
+        for (var index = 0; index < models.Count; index++)
+        {
+            var model = models[index];
+            if (model.Kind == ModelKind.Flash && !model.RecipeOnly
+                && (model.Name == "NP12" || model.Name == "NP13"))
+            {
+                models[index] = model with { RecipeOnly = true };
+                changed = true;
+            }
+        }
+
         var ordered = models.OrderBy(ModelDisplayOrder).ToList();
         if (!models.SequenceEqual(ordered))
         {
@@ -132,6 +155,53 @@ public sealed class ModelProfileStore
 
         return changed;
     }
+
+    /// <summary>
+    /// 报告规则迁移：.txt 改为 .csv；一天一个文件夹后文件名不再带时间，
+    /// 去掉 {DateTime}/{Time} 占位符，保证一个 SN 只有一个报告。
+    /// </summary>
+    private static bool EnsureCsvReportNames(List<ModelProfile> models)
+    {
+        var changed = false;
+        for (var index = 0; index < models.Count; index++)
+        {
+            var pattern = models[index].ReportFileNamePattern;
+            if (string.IsNullOrWhiteSpace(pattern))
+            {
+                continue;
+            }
+
+            var migrated = pattern.Trim();
+            if (migrated.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+            {
+                migrated = migrated[..^4] + ".csv";
+            }
+
+            if (migrated.Contains("{DateTime}", StringComparison.OrdinalIgnoreCase)
+                || migrated.Contains("{Time}", StringComparison.OrdinalIgnoreCase))
+            {
+                var extension = Path.GetExtension(migrated);
+                var stem = Path.GetFileNameWithoutExtension(migrated)
+                    .Replace("{DateTime}", string.Empty, StringComparison.OrdinalIgnoreCase)
+                    .Replace("{Time}", string.Empty, StringComparison.OrdinalIgnoreCase);
+                while (stem.Contains("__", StringComparison.Ordinal))
+                {
+                    stem = stem.Replace("__", "_", StringComparison.Ordinal);
+                }
+
+                migrated = stem.TrimEnd('_', '-', ' ') + extension;
+            }
+
+            if (!string.Equals(migrated, pattern, StringComparison.Ordinal))
+            {
+                models[index] = models[index] with { ReportFileNamePattern = migrated };
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
 
     /// <summary>老配置缺少电源参数时，按机种补齐 NP12 12V / NP13 24V 与默认限流。</summary>
     private static bool EnsurePowerDefaults(List<ModelProfile> models)
@@ -240,10 +310,19 @@ public sealed class ModelProfileStore
                 continue;
             }
 
-            var sequence = ResolveFlashFile(model.FlashSequencePath);
-            var batch = ResolveFlashFile(model.FlashBatchPath);
-            var factory = ResolveFlashFile(model.FactoryDataPath);
-            var report = ResolveReportDirectory(model.ReportDirectory);
+            // 相对路径（如 Script\NP12.xlsx、Flash\NP12.bat、Report）是便携写法，原样保留
+            var sequence = IsPortable(model.FlashSequencePath)
+                ? model.FlashSequencePath!
+                : ResolveFlashFile(model.FlashSequencePath);
+            var batch = IsPortable(model.FlashBatchPath)
+                ? model.FlashBatchPath!
+                : ResolveFlashFile(model.FlashBatchPath);
+            var factory = IsPortable(model.FactoryDataPath)
+                ? model.FactoryDataPath!
+                : ResolveFlashFile(model.FactoryDataPath);
+            var report = IsPortable(model.ReportDirectory)
+                ? model.ReportDirectory!
+                : ResolveReportDirectory(model.ReportDirectory);
             if (sequence != model.FlashSequencePath || batch != model.FlashBatchPath
                 || factory != model.FactoryDataPath || report != model.ReportDirectory)
             {
@@ -260,6 +339,10 @@ public sealed class ModelProfileStore
 
         return changed;
     }
+
+    /// <summary>相对路径视为便携写法，按程序目录解析，不做跨机重定位。</summary>
+    private static bool IsPortable(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && !Path.IsPathRooted(path);
 
     private static string FlashRoot() => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "E3Flash");
@@ -387,20 +470,31 @@ public sealed class ModelProfileStore
 
     private static int ModelDisplayOrder(ModelProfile model) => (model.Kind, model.Name) switch
     {
-        (ModelKind.Flash, "NP12") => 0,
-        (ModelKind.Flash, "NP13") => 1,
-        (ModelKind.Flash, "ECU 烧录") => 2,
-        (ModelKind.Test, "通用机种") => 3,
-        _ => 4,
+        (ModelKind.Flash, NpSeriesModelName) => 0,
+        (ModelKind.Flash, "ECU 烧录") => 1,
+        (ModelKind.Test, "通用机种") => 2,
+        (ModelKind.Flash, "NP12") => 3,
+        (ModelKind.Flash, "NP13") => 4,
+        _ => 5,
     };
 
     public static IReadOnlyList<ModelProfile> CreateDefaults() =>
     [
+        CreateNpSeriesModel(),
         CreateNp12Model(),
         CreateNp13Model(),
         CreateFlashModel(),
         new ModelProfile { Name = "通用机种", Remark = "通用测试机种，可在机种切换中新增并维护" },
     ];
+
+    /// <summary>合并后的 NP 系列烧录机种：具体烧录配置由「配方」NP12 / NP13 决定。</summary>
+    private static ModelProfile CreateNpSeriesModel() => new()
+    {
+        Name = NpSeriesModelName,
+        Kind = ModelKind.Flash,
+        ReportDirectory = "Report",
+        Remark = "NP 系列控制器程序烧录：通过「配方」切换 NP12 / NP13 的烧录配置",
+    };
 
     /// <summary>内置 ECU 烧录机种：共用测试界面，切换后加载烧录测试序列。</summary>
     private static ModelProfile CreateFlashModel() => new()
@@ -413,52 +507,31 @@ public sealed class ModelProfileStore
     private static ModelProfile CreateNp12Model() => CreateWorkbookFlashModel("NP12");
     private static ModelProfile CreateNp13Model() => CreateWorkbookFlashModel("NP13");
 
-    /// <summary>
-    /// 默认脚本路径：优先程序目录下的 Script（随程序复制即可用），
-    /// 其次工作区桌面的 Script（开发机）；都不存在时返回程序目录路径便于提示。
-    /// </summary>
-    private static string DefaultScriptPath(string name)
-    {
-        var fileName = $"{name}.xlsx";
-        var appScript = Path.Combine(AppContext.BaseDirectory, "Script", fileName);
-        if (File.Exists(appScript))
-        {
-            return appScript;
-        }
-
-        var desktopScript = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            "MultiStationDemo",
-            "Script",
-            fileName);
-        return File.Exists(desktopScript) ? desktopScript : appScript;
-    }
 
     private static ModelProfile CreateWorkbookFlashModel(string name)
     {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            "E3Flash");
         return new ModelProfile
         {
             Name = name,
+            RecipeOnly = true,
             Kind = ModelKind.Flash,
             CanMode = "classic",
             RequestId = 0x180FF7A2,
             ResponseId = 0x180FF7AA,
             CcuRequestId = 0x07E4,
             CcuResponseId = 0x07EC,
-            FlashSequencePath = DefaultScriptPath(name),
-            FactoryDataPath = Path.Combine(root, "FlashConfig.ini"),
-            FlashBatchPath = Path.Combine(root, $"{name}.bat"),
+            FlashSequencePath = Path.Combine("Script", $"{name}.xlsx"),
+            FactoryDataPath = Path.Combine("Flash", "FlashConfig.ini"),
+            // 批处理脚本随程序放在根目录 Flash 下，用相对路径，换电脑/换安装目录都能直接找到
+            FlashBatchPath = Path.Combine("Flash", $"{name}.bat"),
             // NP12 烧录前上电 12V，NP13 为 24V；串口由现场在机种切换中配置
             PowerVoltage = name.Equals("NP12", StringComparison.OrdinalIgnoreCase)
                 ? 12
                 : name.Equals("NP13", StringComparison.OrdinalIgnoreCase) ? 24 : 0,
             PowerCurrentLimit = 3,
             BatSuccessExitCodes = "0,2",
-            ReportDirectory = Path.Combine(root, "Report"),
-            ReportFileNamePattern = "{Model}_{SN}_{DateTime}.txt",
+            ReportDirectory = "Report",
+            ReportFileNamePattern = "{Model}_{ShellCode}_{Verdict}.csv",
             Remark = $"{name}：AutoLoader 基础刷写后执行主 ECU/CCU 真实 UDS 序列",
         };
     }

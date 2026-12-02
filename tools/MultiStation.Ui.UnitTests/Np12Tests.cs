@@ -31,15 +31,18 @@ internal static class Np12Tests
             {
                 var sequence = FlashSequenceLoader.Load(model);
                 var rows = sequence.Rows;
+                // 主 ECU 与 CCU 的物理通道已在工作簿中对调：主 ECU 走 CH1，CCU 走 CH0
                 var ccuRows = rows.Where(row => row.Command.StartsWith("COM=UDS", StringComparison.Ordinal)
-                    && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)).ToArray();
+                    && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)).ToArray();
                 var mainReads = rows.Where(row => row.Command.StartsWith("COM=UDS", StringComparison.Ordinal)
-                    && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)
+                    && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)
                     && row.Command.Contains("SID=22", StringComparison.Ordinal)).ToArray();
 
                 Program.Check("NP12-01",
-                    rows.Count == 50
-                        && Ch1InitBeforeCcu(rows, "NP12_CAN_INIT_CH1")
+                    rows.Count == 52
+                        && rows[^1].Command.Contains("ACTION=CLOSE", StringComparison.Ordinal)
+                        && InitBeforeChannel(rows, "NP12_CAN_INIT_CH1", 1)
+                        && InitBeforeChannel(rows, "NP12_CAN_INIT_CH0", 0)
                         && rows.Count(row => row.Kind == "Bat") == 2
                         && rows.Where(row => row.Kind == "Bat")
                             .All(row => row.Equal == "0,2")
@@ -49,17 +52,17 @@ internal static class Np12Tests
                         && mainReads.Any(row => row.Equal.Length > 0)
                         && mainReads.Any(row => row.Equal.Length == 0)
                         && rows[0].Stage == "StartSeq" && rows[0].Kind == "标题"
-                        // 电源行已在脚本中取消使能（Q=F），加载时被跳过
-                        && rows.All(row => !row.Code.Contains("POWER_", StringComparison.Ordinal))
-                        && rows.Any(row => row.Code == "NP12_CAN_INIT_CH0"
-                            && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)
+                        // 电源步骤已屏蔽（测试启用使能 = F），加载后不应出现
+                        && !rows.Any(row => row.Code.StartsWith("NP12_POWER_", StringComparison.Ordinal))
+                        && rows.Any(row => row.Code == "NP12_CAN_INIT_CH1"
+                            && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)
                             && row.Command.Contains("BAUD=500000", StringComparison.Ordinal)
                             && row.Command.Contains("MODE=classic", StringComparison.Ordinal)
                             && row.Command.Contains("TERM=1", StringComparison.Ordinal)
                             && row.Command.Contains("REQID=180FF7A2", StringComparison.Ordinal)
                             && row.Command.Contains("RESPID=180FF7AA", StringComparison.Ordinal))
-                        && rows.Any(row => row.Code == "NP12_CAN_INIT_CH1"
-                            && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)
+                        && rows.Any(row => row.Code == "NP12_CAN_INIT_CH0"
+                            && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)
                             && row.Command.Contains("MODE=fd", StringComparison.Ordinal)
                             && row.Command.Contains("TERM=1", StringComparison.Ordinal)
                             && row.Command.Contains("REQID=7E4", StringComparison.Ordinal)
@@ -100,26 +103,30 @@ internal static class Np12Tests
             {
                 var sequence = FlashSequenceLoader.Load(np13Model);
                 var rows = sequence.Rows;
+                // 主 ECU 与 CCU 的物理通道已在工作簿中对调：主 ECU 走 CH1，CCU 走 CH0
                 var ccuRows = rows.Where(row => row.Command.StartsWith("COM=UDS", StringComparison.Ordinal)
-                    && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)).ToArray();
+                    && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)).ToArray();
                 var mainReads = rows.Where(row => row.Command.StartsWith("COM=UDS", StringComparison.Ordinal)
-                    && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)
+                    && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)
                     && row.Command.Contains("SID=22", StringComparison.Ordinal)).ToArray();
 
                 Program.Check("NP13-01",
-                    rows.Count == 47
-                        && Ch1InitBeforeCcu(rows, "NP13_CAN_INIT_CH1")
+                    rows.Count == 49
+                        && InitBeforeChannel(rows, "NP13_CAN_INIT_CH1", 1)
+                        && InitBeforeChannel(rows, "NP13_CAN_INIT_CH0", 0)
                         && rows.Count(row => row.Kind == "Bat") == 2
                         && rows.Where(row => row.Kind == "Bat")
                             .All(row => row.Equal == "0,2")
                         && mainReads.Length == 20
                         && ccuRows.Length == 9
                         && ccuRows.All(row => row.Command.Contains("SID=22", StringComparison.Ordinal))
-                        // 电源行已在脚本中取消使能（Q=F），加载时被跳过
-                        && rows.All(row => !row.Code.Contains("POWER_", StringComparison.Ordinal))
-                        && rows.Any(row => row.Code == "NP13_CAN_INIT_CH0"
-                            && row.Command.Contains("TERM=1", StringComparison.Ordinal))
+                        // 电源步骤已屏蔽（测试启用使能 = F），加载后不应出现
+                        && !rows.Any(row => row.Code.StartsWith("NP13_POWER_", StringComparison.Ordinal))
                         && rows.Any(row => row.Code == "NP13_CAN_INIT_CH1"
+                            && row.Command.Contains("CHANNEL=1", StringComparison.Ordinal)
+                            && row.Command.Contains("TERM=1", StringComparison.Ordinal))
+                        && rows.Any(row => row.Code == "NP13_CAN_INIT_CH0"
+                            && row.Command.Contains("CHANNEL=0", StringComparison.Ordinal)
                             && row.Command.Contains("MODE=fd", StringComparison.Ordinal)
                             && row.Command.Contains("TERM=1", StringComparison.Ordinal))
                         && rows.Any(row => row.Command.Contains(
@@ -142,7 +149,7 @@ internal static class Np12Tests
                 Program.Check("NP13-01", false, ex.Message);
             }
 
-            // NP12-15 工作簿自带仪器指令时按脚本顺序执行，不再自动补充
+            // NP12-15 工作簿自带仪器指令时按脚本顺序执行；自动补「CAN 卡开启」与「CAN 卡关闭」两个生命周期测试项
             var customRows = new List<TestSequenceRow>
             {
                 CanRow("COM=CAN,DEVICE=200U,INDEX=0,CHANNEL=0,MODE=classic,BAUD=500000," +
@@ -151,10 +158,15 @@ internal static class Np12Tests
             };
             var applied = FlashSequenceLoader.ApplyInstrumentSteps(model, customRows);
             Program.Check("NP12-15",
-                applied.Count == 2
-                    && applied[0].Command.StartsWith("COM=CAN", StringComparison.Ordinal)
-                    && applied[1].Command.StartsWith("COM=UDS", StringComparison.Ordinal),
-                $"count={applied.Count}");
+                applied.Count == 4
+                    && applied[0].Command.Contains("ACTION=OPENDEVICE", StringComparison.Ordinal)
+                    && applied[0].Project == "CAN 卡开启"
+                    && applied[1].Command.StartsWith("COM=CAN", StringComparison.Ordinal)
+                    && applied[1].Project == "通道初始化"
+                    && applied[2].Command.StartsWith("COM=UDS", StringComparison.Ordinal)
+                    && applied[3].Command.Contains("ACTION=CLOSE", StringComparison.Ordinal)
+                    && applied[3].Project == "CAN 卡关闭",
+                $"count={applied.Count} last={applied[^1].Command}");
 
             // NP12-22 配置复制到其他电脑后 FlashConfig.ini 缺失，不应阻断序列加载
             try
@@ -164,7 +176,7 @@ internal static class Np12Tests
                     FactoryDataPath = Path.Combine(Path.GetTempPath(), "missing-FlashConfig.ini"),
                 };
                 var tolerated = FlashSequenceLoader.Load(withoutFactory);
-                Program.Check("NP12-22", tolerated.Rows.Count == 50,
+                Program.Check("NP12-22", tolerated.Rows.Count == 52,
                     $"rows={tolerated.Rows.Count}");
             }
             catch (Exception ex)
@@ -184,11 +196,12 @@ internal static class Np12Tests
             $"bytes={Convert.ToHexString(parsed)} odd={oddRejected} invalid={characterRejected}");
     }
 
-    /// <summary>CH1 初始化行必须排在第一条 CCU 步骤之前，保证 CCU 部分开始时才打开通道。</summary>
-    private static bool Ch1InitBeforeCcu(IReadOnlyList<TestSequenceRow> rows, string initCode)
+    /// <summary>指定通道的初始化行必须排在第一条该通道 UDS 步骤之前，保证按段打开通道。</summary>
+    private static bool InitBeforeChannel(IReadOnlyList<TestSequenceRow> rows, string initCode, int channel)
     {
         var initIndex = -1;
-        var ccuIndex = -1;
+        var udsIndex = -1;
+        var marker = $"CHANNEL={channel}";
         for (var i = 0; i < rows.Count; i++)
         {
             if (initIndex < 0 && rows[i].Code == initCode)
@@ -196,15 +209,15 @@ internal static class Np12Tests
                 initIndex = i;
             }
 
-            if (ccuIndex < 0
+            if (udsIndex < 0
                 && rows[i].Command.StartsWith("COM=UDS", StringComparison.Ordinal)
-                && rows[i].Command.Contains("CHANNEL=1", StringComparison.Ordinal))
+                && rows[i].Command.Contains(marker, StringComparison.Ordinal))
             {
-                ccuIndex = i;
+                udsIndex = i;
             }
         }
 
-        return initIndex >= 0 && ccuIndex > initIndex;
+        return initIndex >= 0 && udsIndex > initIndex;
     }
 
     private static void RunExecutorTests()
@@ -286,6 +299,23 @@ internal static class Np12Tests
                 $"missing={missingSerial.Passed} blank={blankRejected} dash={dashRejected} " +
                 $"unicode={unicodeRejected} control={controlRejected} long={longAccepted} f18c={f18c.Passed} " +
                 $"f191={f191.Passed} frames={mainTester.SentFrames.Count}");
+
+            // NP12-05b 完整 SN 只取后 16 位写入 F18C
+            executor.SetSupplierSerialAscii("12652076129010801Z25FX100083037126B14A00000104");
+            var longSn = Execute(executor, UdsRow("2EF18C", data: "{F18C}"));
+            var shortSnRejected = Throws<FormatException>(() => executor.SetSupplierSerialAscii("7126B14A0000010"));
+            Program.Check("NP12-05b",
+                longSn.Passed && shortSnRejected
+                    && mainNode.Requests[^1].SequenceEqual(
+                        new byte[]
+                        {
+                            0x2E, 0xF1, 0x8C,
+                            0x37, 0x31, 0x32, 0x36, 0x42, 0x31, 0x34, 0x41,
+                            0x30, 0x30, 0x30, 0x30, 0x30, 0x31, 0x30, 0x34,
+                        }),
+                $"passed={longSn.Passed} shortRejected={shortSnRejected} " +
+                $"request={Convert.ToHexString(mainNode.Requests[^1])}");
+            executor.SetSupplierSerialAscii("1121830A00000002");
 
             var staticRead = Execute(executor, UdsRow("22F190", expected: "1234"));
             var dynamicRead = Execute(executor, UdsRow("22F190"));
@@ -590,9 +620,22 @@ internal static class Np12Tests
                 fallbackResult = controller.Steps[0].Result;
             }
 
+            // 调用外部 AutoLoader 前先释放 CAN 卡，避免外部工具与上位机争用同一张 ZLG 卡
+            var releaseExecutor = new FakeStepExecutor
+            {
+                Handler = (_, _) => Task.FromResult(new UdsStepResult(true, string.Empty, string.Empty)),
+            };
+            using (var controller = new SingleStationTestController([scriptPassRow], releaseExecutor, "0"))
+            {
+                controller.NextStep();
+                PumpUntil(() => !controller.IsOperationRunning
+                    && controller.Steps[0].Result is "PASS" or "NG");
+            }
+
             Program.Check("NP12-18",
-                scriptResult == "PASS" && fallbackResult == "NG",
-                $"scriptPass={scriptResult} modelDefault={fallbackResult}");
+                scriptResult == "PASS" && fallbackResult == "NG" && releaseExecutor.ReleaseCount == 1,
+                $"scriptPass={scriptResult} modelDefault={fallbackResult} " +
+                $"released={releaseExecutor.ReleaseCount}");
         }
         finally
         {
@@ -727,6 +770,8 @@ internal static class Np12Tests
 
         public int CloseCount { get; private set; }
 
+        public int ReleaseCount { get; private set; }
+
         public Task<UdsStepResult> ExecuteAsync(TestSequenceRow row, CancellationToken cancellationToken)
         {
             ExecuteCount++;
@@ -737,6 +782,12 @@ internal static class Np12Tests
         {
             CloseCount++;
             return CloseHandler?.Invoke() ?? Task.CompletedTask;
+        }
+
+        public Task ReleaseCanAsync()
+        {
+            ReleaseCount++;
+            return Task.CompletedTask;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using MultiStation.Platform.Core;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -73,7 +74,7 @@ public sealed class StationCardVm(string id, string name) : INotifyPropertyChang
         private set => Set(ref _message, value);
     }
 
-    public string FaultButtonText => _faulted ? "取消故障" : "注入故障";
+    public string FaultButtonText => _faulted ? Loc.T("取消故障") : Loc.T("注入故障");
 
     public void Update(StationMetrics metrics, bool faulted)
     {
@@ -82,7 +83,7 @@ public sealed class StationCardVm(string id, string name) : INotifyPropertyChang
         WorkItem = metrics.CurrentWorkId ?? "-";
         Queue = metrics.QueueDepth.ToString(CultureInfo.InvariantCulture);
         Counts = $"{metrics.Passed} / {metrics.Failed} / {metrics.ConsecutiveFailures}";
-        StateAge = $"已持续 {metrics.StateAge.TotalSeconds:F1}s";
+        StateAge = Loc.F("已持续 {0:F1}s", metrics.StateAge.TotalSeconds);
         Message = metrics.LastError ?? metrics.LastMessage ?? "-";
 
         if (_faulted != faulted)

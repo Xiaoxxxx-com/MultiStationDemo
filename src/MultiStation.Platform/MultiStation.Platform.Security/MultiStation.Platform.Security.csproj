@@ -8,4 +8,8 @@
     <AssemblyName>MultiStation.Platform.Security</AssemblyName>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\MultiStation.Platform.Core\MultiStation.Platform.Core.csproj" />
+  </ItemGroup>
+
 </Project>

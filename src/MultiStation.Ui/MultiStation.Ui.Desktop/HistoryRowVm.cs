@@ -1,6 +1,7 @@
 ﻿using System.Globalization;
 using System.Windows.Media;
 using MultiStation.Platform.Simulation;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -14,7 +15,7 @@ public sealed class HistoryRowVm
         string time,
         string workItemId,
         string recipe,
-        string verdict,
+        string verdictKey,
         Brush verdictBrush,
         string cycle,
         string summary,
@@ -23,7 +24,7 @@ public sealed class HistoryRowVm
         Time = time;
         WorkItemId = workItemId;
         Recipe = recipe;
-        Verdict = verdict;
+        VerdictKey = verdictKey;
         VerdictBrush = verdictBrush;
         Cycle = cycle;
         Summary = summary;
@@ -36,7 +37,11 @@ public sealed class HistoryRowVm
 
     public string Recipe { get; }
 
-    public string Verdict { get; }
+    /// <summary>判定原文（中文，供筛选使用，不随语言变化）。</summary>
+    public string VerdictKey { get; }
+
+    /// <summary>界面显示的判定文案（随语言切换）。</summary>
+    public string Verdict => Loc.T(VerdictKey);
 
     public Brush VerdictBrush { get; }
 

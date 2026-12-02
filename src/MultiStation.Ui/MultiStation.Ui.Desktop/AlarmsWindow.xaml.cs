@@ -1,5 +1,6 @@
 ﻿using System.Collections.ObjectModel;
 using System.Windows;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -12,6 +13,7 @@ public partial class AlarmsWindow : Window
     public AlarmsWindow(ObservableCollection<AlarmRowVm> rows, Action clear)
     {
         InitializeComponent();
+        Loc.LocalizeGridHeaders(AlarmGrid);
         _rows = rows;
         _clear = clear;
         AlarmGrid.ItemsSource = _rows;
@@ -20,7 +22,7 @@ public partial class AlarmsWindow : Window
         _rows.CollectionChanged += (_, _) => UpdateCount();
     }
 
-    private void UpdateCount() => TxtCount.Text = $"{_rows.Count} 条";
+    private void UpdateCount() => TxtCount.Text = Loc.F("{0} 条", _rows.Count);
 
     private void OnClear(object sender, RoutedEventArgs e) => _clear();
 }

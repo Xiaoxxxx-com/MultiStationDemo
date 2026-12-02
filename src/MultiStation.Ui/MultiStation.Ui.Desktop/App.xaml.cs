@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MultiStation.Platform.Core.Production;
 using MultiStation.Platform.Security;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -24,6 +25,9 @@ public partial class App : Application
         // 若沿用默认的 OnLastWindowClose 或 OnMainWindowClose，登录窗关闭会直接退出进程。
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+        // 启动即确定日志目录，把旧版 LocalAppData 日志迁到 SWConfig 同级的 Log
+        _ = MultiStation.Platform.Core.Logging.AppLogPaths.Root;
+
         // 单实例校验：先占用命名互斥体，已存在实例时激活其主窗口并直接退出，避免重复打开
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
@@ -31,8 +35,8 @@ public partial class App : Application
             if (!ActivateExistingInstance())
             {
                 MessageBox.Show(
-                    "多工位测试上位机已在运行，请勿重复打开。",
-                    "多工位测试上位机",
+                    Loc.T("多工位测试上位机已在运行，请勿重复打开。"),
+                    Loc.T("多工位测试上位机"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
@@ -52,6 +56,21 @@ public partial class App : Application
         {
             var isSmoke = e.Args.Contains("--smoke", StringComparer.OrdinalIgnoreCase);
 
+            // 先把当前语言写入应用资源，后续窗口的 DynamicResource 才能取到文案
+            Loc.ApplyResources();
+
+            // 窗口标题在 XAML 里是固定中文，加载时按当前语言翻译一次
+            EventManager.RegisterClassHandler(
+                typeof(Window),
+                FrameworkElement.LoadedEvent,
+                new RoutedEventHandler((sender, _) =>
+                {
+                    if (sender is Window window)
+                    {
+                        window.Title = Loc.T(Loc.ToSource(window.Title));
+                    }
+                }));
+
             // 定时锁：授权过期、缺失或时钟回拨时锁定软件，不进入主界面
             var license = LicenseService.Evaluate();
             if (!license.IsUsable)
@@ -68,9 +87,10 @@ public partial class App : Application
                 ? new UserSession("smoke", UserRole.Admin, DateTimeOffset.Now)
                 : new UserSession("操作员", UserRole.Admin, DateTimeOffset.Now);
 
-            // 每次完成登录后固定先进入 NP12；手动切换记录不影响下次登录首页
+            // 每次登录固定先进入 NP 系列烧录机种（NP12/NP13 已合并为其配方）
             var models = ModelStore.Load();
-            var selected = models.FirstOrDefault(m => m.Kind == ModelKind.Flash && m.Name == "NP12")
+            var selected = models.FirstOrDefault(m => m.Kind == ModelKind.Flash && m.Name == ModelProfileStore.NpSeriesModelName)
+                ?? models.FirstOrDefault(m => m.Kind == ModelKind.Flash && m.Name == "NP12")
                 ?? models[0];
             if (isSmoke)
             {
@@ -185,7 +205,8 @@ public partial class App : Application
 
         if (currentIndex < 0)
         {
-            return models.FirstOrDefault(model => model.Kind == ModelKind.Flash && model.Name == "NP12")
+            return models.FirstOrDefault(model => model.Kind == ModelKind.Flash
+                    && model.Name == ModelProfileStore.NpSeriesModelName)
                 ?? models[0];
         }
 
@@ -206,7 +227,9 @@ public partial class App : Application
             return;
         }
 
-        var target = SelectRelativeModel(ModelStore.Load(), CurrentModel?.Name, delta);
+        // 配方机种（NP12/NP13）不参与机种切换，只在烧录界面的「配方」里出现
+        var switchable = ModelStore.Load().Where(model => !model.RecipeOnly).ToList();
+        var target = SelectRelativeModel(switchable, CurrentModel?.Name, delta);
         await SwitchModelAsync(target);
     }
 

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -10,6 +10,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using MultiStation.Platform.Core.Production;
 using MultiStation.Platform.Security;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -26,37 +27,56 @@ public partial class MainWindow : Window, IDisposable
     private static readonly Brush MutedBrush = CreateBrush(0x6B, 0x72, 0x80);
 
     private readonly ModelProfileStore _modelStore;
-    private readonly string _baseTitle;
-    private readonly ModelProfile _currentModel;
+    private ModelProfile _activeModel;
+    private ModelProfile? _activeRecipe;
     private readonly string _configDirectory;
     private readonly IModelView _modelView;
     private readonly DispatcherTimer _clockTimer;
     private bool _closing;
+    private bool _loadingLanguage;
 
     public MainWindow(ModelProfile model)
     {
         InitializeComponent();
-
-        // 标题栏补充当前账号、授权剩余天数与当前机种
-        _baseTitle = Title;
+        Loc.LocalizeMenuItems(MainMenu);
 
         _modelStore = new ModelProfileStore();
-        _currentModel = model;
-        _configDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "MultiStationDemo");
+        _activeModel = model;
+        _configDirectory = AppConfigPaths.Root;
 
         TxtModelName.Text = model.Name;
+        TxtModelLabel.Text = model.Kind == ModelKind.Flash ? Loc.T("当前配方") : Loc.T("当前机种");
         ApplyTitle();
         LoadStationName();
         ApplyFlashStationTitle(model);
         LoadLogo();
 
+        // 语言下拉：按上次保存的选择初始化（初始化期间不触发切换逻辑）
+        _loadingLanguage = true;
+        CmbLanguage.SelectedIndex = Loc.Current switch
+        {
+            UiLanguage.Th => 1,
+            UiLanguage.En => 2,
+            _ => 0,
+        };
+        _loadingLanguage = false;
+
         // 每种机种挂载自己的 UI 视图
-        _modelView = model.Kind == ModelKind.Flash
-            ? new FlashModelView(model)
-            : new TestModelView();
-        ModelHost.Content = _modelView;
+        if (model.Kind == ModelKind.Flash)
+        {
+            var flashView = new FlashModelView(model);
+            flashView.RecipeChanged += OnRecipeChanged;
+            _modelView = flashView;
+            ModelHost.Content = _modelView;
+            // 配方可能沿用上次选择，外壳标题按实际配方刷新
+            ApplyRecipeHeader(flashView.ActiveRecipe);
+        }
+        else
+        {
+            _modelView = new TestModelView();
+            ModelHost.Content = _modelView;
+        }
+
         MainMenu.Visibility = model.Kind == ModelKind.Flash ? Visibility.Collapsed : Visibility.Visible;
 
         _clockTimer = new DispatcherTimer(
@@ -76,6 +96,17 @@ public partial class MainWindow : Window, IDisposable
 
     internal void TriggerSmokeTest() => TestView?.TriggerSmokeTest();
 
+    /// <summary>烧录配方切换后同步外壳的机种名、页面大标题与窗口标题。</summary>
+    private void OnRecipeChanged(object? sender, ModelProfile recipe) => ApplyRecipeHeader(recipe);
+
+    private void ApplyRecipeHeader(ModelProfile recipe)
+    {
+        _activeRecipe = recipe;
+        TxtModelName.Text = recipe.Name;
+        ApplyFlashStationTitle(recipe);
+        ApplyTitle();
+    }
+
     /// <summary>冒烟自检启动测试前的人工确认（T-07 同样适用于冒烟测试）。</summary>
     internal bool ConfirmSmokeTestStart() => TestView?.ConfirmSmokeTestStart() ?? false;
 
@@ -90,18 +121,56 @@ public partial class MainWindow : Window, IDisposable
     private void ApplyTitle()
     {
         var license = LicenseService.Evaluate();
-        var title = $"{_baseTitle} · {SessionContext.DisplayName} · 授权剩余 {license.RemainingDays} 天";
+        var title = Loc.F(
+            "{0} · {1} · 授权剩余 {2} 天",
+            Loc.T("多工位测试上位机 · MultiStation"),
+            SessionContext.DisplayName,
+            license.RemainingDays);
         if (SessionContext.IsDebugBypassSession)
         {
-            title += " · 免登录调试";
+            title += Loc.T(" · 免登录调试");
         }
 
-        if (!string.IsNullOrEmpty(_currentModel.Name))
+        if (!string.IsNullOrEmpty(_activeModel.Name))
         {
-            title += $" · 机种 {_currentModel.Name}";
+            title += Loc.F(" · 机种 {0}", _activeModel.Name);
+        }
+
+        if (_activeRecipe is not null && _activeRecipe.Name != _activeModel.Name)
+        {
+            title += Loc.F(" · 配方 {0}", _activeRecipe.Name);
         }
 
         Title = title;
+    }
+
+    /// <summary>切换界面语言：XAML 文案由绑定自动刷新，代码设置的文案在此重新赋值。</summary>
+    private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingLanguage)
+        {
+            return;
+        }
+
+        Loc.SetLanguage(CmbLanguage.SelectedIndex switch
+        {
+            1 => UiLanguage.Th,
+            2 => UiLanguage.En,
+            _ => UiLanguage.Zh,
+        });
+        RefreshLocalization();
+    }
+
+    /// <summary>语言切换后重新应用外壳中由代码设置的文案，并让当前机种视图同步刷新。</summary>
+    internal void RefreshLocalization()
+    {
+        Loc.LocalizeMenuItems(MainMenu);
+        TxtModelLabel.Text = _activeModel.Kind == ModelKind.Flash ? Loc.T("当前配方") : Loc.T("当前机种");
+        LoadStationName();
+        ApplyFlashStationTitle(_activeRecipe ?? _activeModel);
+        ApplyTitle();
+        RefreshBypassState();
+        _modelView.RefreshLocalization();
     }
 
     private async void OnPreviousModel(object sender, RoutedEventArgs e) =>
@@ -128,7 +197,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        var dialog = new ModelSwitchWindow(_modelStore, _currentModel) { Owner = this };
+        var dialog = new ModelSwitchWindow(_modelStore, _activeModel) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.SelectedModel is not { } selectedModel)
         {
             return;
@@ -174,8 +243,8 @@ public partial class MainWindow : Window, IDisposable
 
         MessageBox.Show(
             this,
-            $"当前账号「{SessionContext.DisplayName}」无此操作权限（需要 {permission}）。",
-            "权限不足",
+            Loc.F("当前账号「{0}」无此操作权限（需要 {1}）。", SessionContext.DisplayName, permission),
+            Loc.T("权限不足"),
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
         return false;
@@ -188,8 +257,8 @@ public partial class MainWindow : Window, IDisposable
         {
             MessageBox.Show(
                 this,
-                $"调试屏蔽仅限管理员使用，当前账号「{SessionContext.DisplayName}」无权限。",
-                "权限不足",
+                Loc.F("调试屏蔽仅限管理员使用，当前账号「{0}」无权限。", SessionContext.DisplayName),
+                Loc.T("权限不足"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return;
@@ -205,21 +274,24 @@ public partial class MainWindow : Window, IDisposable
     {
         var text = PermissionBypass.StateText;
         TxtBypassState.Text = text ?? string.Empty;
-        BtnDebugBypass.Content = text is null ? "调试屏蔽" : "屏蔽中";
+        BtnDebugBypass.Content = text is null ? Loc.T("调试屏蔽") : Loc.T("屏蔽中");
         BtnDebugBypass.Foreground = text is null ? MutedBrush : OrangeBrush;
 
         BypassBanner.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
         if (text is not null)
         {
-            var loginNote = SessionContext.IsDebugBypassSession ? "免登录、" : string.Empty;
-            TxtBypassBanner.Text =
-                $"{text}：{loginNote}权限校验已放行；原因：{PermissionBypass.Reason}。调试结束后请及时关闭。";
+            var loginNote = SessionContext.IsDebugBypassSession ? Loc.T("免登录、") : string.Empty;
+            TxtBypassBanner.Text = Loc.F(
+                "{0}：{1}权限校验已放行；原因：{2}。调试结束后请及时关闭。",
+                text,
+                loginNote,
+                PermissionBypass.Reason);
         }
     }
 
     private void LoadStationName()
     {
-        var name = "MTCU老化测试";
+        var name = Loc.T("MTCU老化测试");
         try
         {
             var path = Path.Combine(_configDirectory, "station-name.txt");
@@ -245,7 +317,7 @@ public partial class MainWindow : Window, IDisposable
     {
         if (model.Kind == ModelKind.Flash && !string.IsNullOrWhiteSpace(model.FlashSequencePath))
         {
-            TxtStationName.Text = $"{model.Name} 烧录";
+            TxtStationName.Text = Loc.F("{0} 烧录", model.Name);
         }
     }
 
@@ -280,8 +352,8 @@ public partial class MainWindow : Window, IDisposable
     {
         var dialog = new OpenFileDialog
         {
-            Title = "选择工厂 Logo",
-            Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp",
+            Title = Loc.T("选择工厂 Logo"),
+            Filter = Loc.T("图片文件|*.png;*.jpg;*.jpeg;*.bmp"),
         };
 
         if (dialog.ShowDialog(this) != true)
@@ -304,8 +376,8 @@ public partial class MainWindow : Window, IDisposable
             LoadLogo();
             MessageBox.Show(
                 this,
-                "已导入工厂 Logo：" + Path.GetFileName(dialog.FileName),
-                "工厂 Logo",
+                Loc.F("已导入工厂 Logo：{0}", Path.GetFileName(dialog.FileName)),
+                Loc.T("工厂 Logo"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
@@ -313,8 +385,8 @@ public partial class MainWindow : Window, IDisposable
         {
             MessageBox.Show(
                 this,
-                "导入 Logo 失败：" + ex.Message,
-                "工厂 Logo",
+                Loc.F("导入 Logo 失败：{0}", ex.Message),
+                Loc.T("工厂 Logo"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }

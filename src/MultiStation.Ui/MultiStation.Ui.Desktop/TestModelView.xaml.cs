@@ -16,6 +16,7 @@ using MultiStation.Instruments.Logging;
 using MultiStation.Platform.Core.Logging;
 using MultiStation.Platform.Security;
 using MultiStation.Platform.Simulation;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -73,6 +74,7 @@ public partial class TestModelView : UserControl, IModelView
     public TestModelView()
     {
         InitializeComponent();
+        LocalizeGridHeaders();
 
         var preferences = BasicInfoPreferences.Load();
         _useSn = preferences.UseSn;
@@ -104,7 +106,7 @@ public partial class TestModelView : UserControl, IModelView
 
         _host.AutoFeed = false;
         _host.Start();
-        TxtStatus.Text = "测试线已启动，未自动投料、未自动触发；点击「开始」并完成人工确认后进入测试";
+        TxtStatus.Text = Loc.T("测试线已启动，未自动投料、未自动触发；点击「开始」并完成人工确认后进入测试");
 
         InitBasicInfo();
         RefreshBasicInfoState();
@@ -129,7 +131,7 @@ public partial class TestModelView : UserControl, IModelView
         _triggerSteps = new ObservableCollection<TriggerStepVm>(
             TriggerSequenceData.Rows.Select(row => new TriggerStepVm(row)));
         TriggerGrid.ItemsSource = _triggerSteps;
-        TxtTriggerLogPath.Text = "触发日志：" + TriggerLogPath;
+        TxtTriggerLogPath.Text = Loc.F("触发日志：{0}", TriggerLogPath);
 
         _triggerRunner = new TriggerSequenceRunner();
         _triggerRunner.Triggered += OnTriggerReceived;
@@ -205,7 +207,7 @@ public partial class TestModelView : UserControl, IModelView
         (TestRunOptions.Load() with { StopOnNg = stopOnNg }).Save();
     }
 
-    /// <summary>切换是否记录原始 CAN 报文：文件位于 logs\raw\raw-yyyyMMdd.log。</summary>
+    /// <summary>切换是否记录原始 CAN 报文：文件位于 Log\raw\yyyyMMdd\raw-{SN}.log。</summary>
     private void OnLogRawFramesChanged(object sender, RoutedEventArgs e)
     {
         var enabled = ChkLogRawFrames.IsChecked == true;
@@ -218,15 +220,15 @@ public partial class TestModelView : UserControl, IModelView
     {
         var confirmed = MessageBox.Show(
             Window.GetWindow(this)!,
-            $"即将开始测试（来源：{source}）。\n\n请确认：现场已清场、工件与治具就位、安全门已关闭。\n\n是否开始？",
-            $"人工确认 · {source}",
+            Loc.F("即将开始测试（来源：{0}）。\n\n请确认：现场已清场、工件与治具就位、安全门已关闭。\n\n是否开始？", source),
+            Loc.F("人工确认 · {0}", source),
             MessageBoxButton.YesNo,
             MessageBoxImage.Question,
             MessageBoxResult.No) == MessageBoxResult.Yes;
 
         TxtStatus.Text = confirmed
-            ? $"测试已开始（已通过人工确认，来源：{source}）"
-            : $"测试未开始：未通过人工确认（来源：{source}）";
+            ? Loc.F("测试已开始（已通过人工确认，来源：{0}）", source)
+            : Loc.F("测试未开始：未通过人工确认（来源：{0}）", source);
 
         return confirmed;
     }
@@ -297,9 +299,9 @@ public partial class TestModelView : UserControl, IModelView
         var enabled = (_useSn ? 1 : 0) + (_useCarrierId ? 1 : 0) + (_useShellCode ? 1 : 0);
         TxtBasicInfoState.Text = enabled switch
         {
-            3 => "全部启用",
-            0 => "未启用",
-            _ => $"启用 {enabled}/3",
+            3 => Loc.T("全部启用"),
+            0 => Loc.T("未启用"),
+            _ => Loc.F("启用 {0}/3", enabled),
         };
     }
 
@@ -322,8 +324,8 @@ public partial class TestModelView : UserControl, IModelView
 
         MessageBox.Show(
             Window.GetWindow(this)!,
-            $"当前账号「{SessionContext.DisplayName}」无此操作权限（需要 {permission}）。",
-            "权限不足",
+            Loc.F("当前账号「{0}」无此操作权限（需要 {1}）。", SessionContext.DisplayName, permission),
+            Loc.T("权限不足"),
             MessageBoxButton.OK,
             MessageBoxImage.Warning);
         return false;
@@ -422,7 +424,14 @@ public partial class TestModelView : UserControl, IModelView
     /// <summary>定位程序根目录：向上查找解决方案文件，找不到时退回 exe 所在目录。</summary>
     private static string ResolveConfigRoot()
     {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        var baseDirectory = AppContext.BaseDirectory;
+        // 便携包：程序目录自带 SWConfig 时，Config/Log 也跟随程序目录
+        if (Directory.Exists(Path.Combine(baseDirectory, MultiStation.Platform.Core.Production.AppConfigPaths.FolderName)))
+        {
+            return baseDirectory;
+        }
+
+        var directory = new DirectoryInfo(baseDirectory);
         while (directory is not null)
         {
             if (File.Exists(Path.Combine(directory.FullName, "MultiStationDemo.sln")))
@@ -433,7 +442,7 @@ public partial class TestModelView : UserControl, IModelView
             directory = directory.Parent;
         }
 
-        return AppContext.BaseDirectory;
+        return baseDirectory;
     }
 
     /// <summary>读取 Config 目录下的字段显示配置（记录被隐藏的列）。</summary>
@@ -454,7 +463,7 @@ public partial class TestModelView : UserControl, IModelView
 
             foreach (var column in StepGrid.Columns)
             {
-                if (hidden.Contains(column.Header?.ToString() ?? string.Empty))
+                if (hidden.Contains(Loc.ToSource(column.Header?.ToString())))
                 {
                     column.Visibility = Visibility.Collapsed;
                 }
@@ -462,7 +471,7 @@ public partial class TestModelView : UserControl, IModelView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            TxtStatus.Text = "字段配置读取失败：" + ex.Message;
+            TxtStatus.Text = Loc.F("字段配置读取失败：{0}", ex.Message);
         }
     }
 
@@ -473,7 +482,7 @@ public partial class TestModelView : UserControl, IModelView
         {
             var hidden = StepGrid.Columns
                 .Where(column => column.Visibility != Visibility.Visible)
-                .Select(column => column.Header?.ToString() ?? string.Empty)
+                .Select(column => Loc.ToSource(column.Header?.ToString() ?? string.Empty))
                 .ToArray();
 
             Directory.CreateDirectory(Path.GetDirectoryName(FieldConfigPath)!);
@@ -483,7 +492,7 @@ public partial class TestModelView : UserControl, IModelView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            TxtStatus.Text = "字段配置保存失败：" + ex.Message;
+            TxtStatus.Text = Loc.F("字段配置保存失败：{0}", ex.Message);
         }
     }
 
@@ -494,12 +503,12 @@ public partial class TestModelView : UserControl, IModelView
 
         BtnTestStart.IsEnabled = !controller.IsRunning;
         BtnTestPause.IsEnabled = controller.IsRunning && !controller.IsStepMode;
-        BtnTestPause.Content = controller.IsPaused ? "继续" : "暂停";
+        BtnTestPause.Content = controller.IsPaused ? Loc.T("继续") : Loc.T("暂停");
         BtnTestStop.IsEnabled = controller.IsRunning;
         BtnTestNext.IsEnabled = !controller.IsRunning || controller.IsPaused;
 
-        TxtTestState.Text = controller.StateText;
-        TxtCurrentVerdict.Text = controller.Verdict;
+        TxtTestState.Text = Loc.T(controller.StateText);
+        TxtCurrentVerdict.Text = Loc.T(controller.Verdict);
         TxtCurrentVerdict.Foreground = controller.Verdict switch
         {
             "PASS" => GreenBrush,
@@ -531,24 +540,25 @@ public partial class TestModelView : UserControl, IModelView
         TxtInProcess.Text = metrics.InProcess.ToString(CultureInfo.InvariantCulture);
 
         var elapsed = DateTimeOffset.Now - _host.StartedAt;
-        TxtRuntime.Text = $"运行 {(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
+        TxtRuntime.Text = Loc.F("运行 {0:D2}:{1:D2}:{2:D2}", (int)elapsed.TotalHours, elapsed.Minutes, elapsed.Seconds);
         var throughput = metrics.Completed / Math.Max(elapsed.TotalSeconds, 1);
         TxtThroughput.Text = throughput.ToString("F2", CultureInfo.InvariantCulture);
-        TxtRate.Text = $"吞吐 {throughput:F2} 件/s";
+        TxtRate.Text = Loc.F("吞吐 {0:F2} 件/s", throughput);
+        TxtInfoElapsed.Text = _testController.ElapsedText;
 
         var running = _host.IsRunning;
         LineStateDot.Fill = running ? GreenBrush : GrayBrush;
-        TxtLineState.Text = running ? "产线运行中" : "产线已停止";
+        TxtLineState.Text = running ? Loc.T("产线运行中") : Loc.T("产线已停止");
 
         var plc = _host.Devices.Plc.Snapshot;
         TxtSidePlc.Text = plc.Connected
-            ? $"PLC 在线 · 心跳 {plc.HeartbeatCount}"
-            : "PLC 断线 · 重连退避中";
+            ? Loc.F("PLC 在线 · 心跳 {0}", plc.HeartbeatCount)
+            : Loc.T("PLC 断线 · 重连退避中");
         TxtSidePlc.Foreground = plc.Connected ? GreenBrush : RedBrush;
 
         var cameras = _host.Devices.Cameras;
         var online = cameras.Count(camera => camera.Connected);
-        TxtSideCameras.Text = $"相机 {online}/{cameras.Count} 在线";
+        TxtSideCameras.Text = Loc.F("相机 {0}/{1} 在线", online, cameras.Count);
         TxtSideCameras.Foreground = online == cameras.Count ? MutedBrush : OrangeBrush;
 
         for (var i = 0; i < _stations.Count; i++)
@@ -557,12 +567,12 @@ public partial class TestModelView : UserControl, IModelView
             _stations[i].Update(station.Snapshot(), _host.Scenario.IsFaulted(station.Id));
         }
 
-        BtnFeedPause.Content = _host.AutoFeed ? "暂停投料" : "开始投料";
+        BtnFeedPause.Content = _host.AutoFeed ? Loc.T("暂停投料") : Loc.T("开始投料");
 
         if (StationList.SelectedItem is StationCardVm selected)
         {
             var station = _host.Stations.First(item => item.Id == selected.Id);
-            BtnStationToggle.Content = station.IsRunning ? "停止本工位" : "启动本工位";
+            BtnStationToggle.Content = station.IsRunning ? Loc.T("停止本工位") : Loc.T("启动本工位");
         }
 
         AppendLogs();
@@ -570,7 +580,7 @@ public partial class TestModelView : UserControl, IModelView
         AppendAlarms();
 
         var trigger = _triggerRunner.Snapshot();
-        TxtTriggerState.Text = trigger.StateText;
+        TxtTriggerState.Text = Loc.T(trigger.StateText);
         TxtTriggerState.Foreground = trigger.StateText == "执行中" ? GreenBrush : MutedBrush;
         TxtTriggerCount.Text = trigger.TriggerCount.ToString(CultureInfo.InvariantCulture);
         TxtTriggerLast.Text = trigger.LastTime;
@@ -654,7 +664,7 @@ public partial class TestModelView : UserControl, IModelView
 
         if (added)
         {
-            NavAlarms.Content = $"报警中心   {_alarms.Count}";
+            NavAlarms.Content = Loc.F("报警中心   {0}", _alarms.Count);
         }
     }
 
@@ -679,7 +689,7 @@ public partial class TestModelView : UserControl, IModelView
     private bool PassesHistoryFilter(HistoryRowVm row)
     {
         var verdict = VerdictFilterOptions[_historyVerdictIndex];
-        if (verdict != "全部" && row.Verdict != verdict)
+        if (verdict != "全部" && row.VerdictKey != verdict)
         {
             return false;
         }
@@ -732,7 +742,7 @@ public partial class TestModelView : UserControl, IModelView
         {
             _host.ClearAlarms();
             _alarms.Clear();
-            NavAlarms.Content = "报警中心";
+            NavAlarms.Content = Loc.T("报警中心");
         })
         {
             Owner = Window.GetWindow(this),
@@ -746,7 +756,7 @@ public partial class TestModelView : UserControl, IModelView
         if (StationList.SelectedItem is StationCardVm selected)
         {
             var station = _host.Stations.First(item => item.Id == selected.Id);
-            BtnStationToggle.Content = station.IsRunning ? "停止本工位" : "启动本工位";
+            BtnStationToggle.Content = station.IsRunning ? Loc.T("停止本工位") : Loc.T("启动本工位");
         }
     }
 
@@ -764,14 +774,14 @@ public partial class TestModelView : UserControl, IModelView
             if (station.IsRunning)
             {
                 _host.Log.ForContext("StationId", station.Id).Warn("手动停止本工位：仅取消该工位令牌，其他工位继续运行");
-                TxtStatus.Text = $"{station.Id} 正在停止（仅该工位）…";
+                TxtStatus.Text = Loc.F("{0} 正在停止（仅该工位）…", station.Id);
                 await station.StopAsync();
-                TxtStatus.Text = $"{station.Id} 已停止，其他工位与调度器不受影响";
+                TxtStatus.Text = Loc.F("{0} 已停止，其他工位与调度器不受影响", station.Id);
             }
             else
             {
                 station.Start();
-                TxtStatus.Text = $"{station.Id} 已重新启动，继续消费输入队列";
+                TxtStatus.Text = Loc.F("{0} 已重新启动，继续消费输入队列", station.Id);
             }
         }
         finally
@@ -789,7 +799,10 @@ public partial class TestModelView : UserControl, IModelView
         }
 
         var enabled = _host.ToggleFault(stationId);
-        TxtStatus.Text = $"{stationId} 故障注入已{(enabled ? "开启" : "关闭")}，其他工位继续运行";
+        TxtStatus.Text = Loc.F(
+            "{0} 故障注入已{1}，其他工位继续运行",
+            stationId,
+            enabled ? Loc.T("开启") : Loc.T("关闭"));
     }
 
     private void OnDetailFault(object sender, RoutedEventArgs e)
@@ -800,78 +813,81 @@ public partial class TestModelView : UserControl, IModelView
         }
 
         var enabled = _host.ToggleFault(selected.Id);
-        TxtStatus.Text = $"{selected.Id} 故障注入已{(enabled ? "开启" : "关闭")}";
+        TxtStatus.Text = Loc.F(
+            "{0} 故障注入已{1}",
+            selected.Id,
+            enabled ? Loc.T("开启") : Loc.T("关闭"));
     }
 
     private void OnToggleFeed(object sender, RoutedEventArgs e)
     {
         // 开始投料即进入连续测试，必须先经人工确认；暂停不需要
-        if (!_host.AutoFeed && !ConfirmTestStart("开始自动投料"))
+        if (!_host.AutoFeed && !ConfirmTestStart(Loc.T("开始自动投料")))
         {
             return;
         }
 
         _host.AutoFeed = !_host.AutoFeed;
-        BtnFeedPause.Content = _host.AutoFeed ? "暂停投料" : "开始投料";
+        BtnFeedPause.Content = _host.AutoFeed ? Loc.T("暂停投料") : Loc.T("开始投料");
         TxtStatus.Text = _host.AutoFeed
-            ? "已开始自动投料，测试线连续运行"
-            : "已暂停自动投料，在制工件继续运行";
+            ? Loc.T("已开始自动投料，测试线连续运行")
+            : Loc.T("已暂停自动投料，在制工件继续运行");
     }
 
     private void OnFeed(object sender, RoutedEventArgs e)
     {
         if (!RequirePermission(PermissionKind.Operate)) return;
-        if (!ConfirmTestStart("手动投料")) return;
+        if (!ConfirmTestStart(Loc.T("手动投料"))) return;
 
         var recipe = RecipeB.IsChecked == true ? "B" : "A";
         _host.Submit(recipe);
-        TxtStatus.Text = $"已手动投入一个工件（配方 {recipe}）";
+        TxtStatus.Text = Loc.F("已手动投入一个工件（配方 {0}）", recipe);
     }
 
     private void OnResetFaults(object sender, RoutedEventArgs e)
     {
         if (!RequirePermission(PermissionKind.Operate)) return;
 
-        var reset = _host.ResetFaults("界面复位");
-        TxtStatus.Text = $"已清除故障注入并复位 {reset} 个异常工位";
+        var reset = _host.ResetFaults(Loc.T("界面复位"));
+        TxtStatus.Text = Loc.F("已清除故障注入并复位 {0} 个异常工位", reset);
     }
 
     private void OnCameraFault(object sender, RoutedEventArgs e)
     {
         var stationId = _host.DisconnectRandomCamera(5);
-        TxtStatus.Text = $"已模拟 {stationId} 相机断线 5 秒，仅影响该工位";
+        TxtStatus.Text = Loc.F("已模拟 {0} 相机断线 5 秒，仅影响该工位", stationId);
     }
 
     private void OnPlcFault(object sender, RoutedEventArgs e)
     {
         _host.DisconnectPlc(4);
-        TxtStatus.Text = "已模拟 PLC 断线 4 秒，心跳与数据镜像进入重连退避";
+        TxtStatus.Text = Loc.T("已模拟 PLC 断线 4 秒，心跳与数据镜像进入重连退避");
     }
 
     private void OnFaultScript(object sender, RoutedEventArgs e)
     {
         _host.StartFaultScript();
-        TxtStatus.Text = "故障演练：ST3 工艺故障 → 复位 → ST4 相机断线 → PLC 断线 → 收尾复位";
+        TxtStatus.Text = Loc.T("故障演练：ST3 工艺故障 → 复位 → ST4 相机断线 → PLC 断线 → 收尾复位");
     }
 
     private void OnCycleLogStation(object sender, RoutedEventArgs e)
     {
         _logStationIndex = (_logStationIndex + 1) % StationFilterOptions.Length;
-        BtnLogStation.Content = $"工位: {StationFilterOptions[_logStationIndex]}";
+        BtnLogStation.Content = Loc.F("工位: {0}", Loc.T(StationFilterOptions[_logStationIndex]));
         _logView.Refresh();
     }
 
     private void OnCycleLogLevel(object sender, RoutedEventArgs e)
     {
         _logLevelIndex = (_logLevelIndex + 1) % LevelFilterOptions.Length;
-        BtnLogLevel.Content = $"级别: {LevelFilterOptions[_logLevelIndex]}";
+        BtnLogLevel.Content = Loc.F("级别: {0}", Loc.T(LevelFilterOptions[_logLevelIndex]));
         _logView.Refresh();
     }
 
     private void OnCycleHistoryVerdict(object sender, RoutedEventArgs e)
     {
         _historyVerdictIndex = (_historyVerdictIndex + 1) % VerdictFilterOptions.Length;
-        BtnHistoryVerdict.Content = $"判定: {VerdictFilterOptions[_historyVerdictIndex]}";
+        BtnHistoryVerdict.Content = Loc.F("判定: {0}", Loc.T(VerdictFilterOptions[_historyVerdictIndex]));
         _historyView.Refresh();
     }
 
@@ -886,7 +902,7 @@ public partial class TestModelView : UserControl, IModelView
 
         var dialog = new SaveFileDialog
         {
-            Filter = "CSV 文件|*.csv",
+            Filter = Loc.T("CSV 文件|*.csv"),
             FileName = $"test-results-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
         };
 
@@ -912,15 +928,15 @@ public partial class TestModelView : UserControl, IModelView
         }
 
         File.WriteAllText(dialog.FileName, builder.ToString(), new UTF8Encoding(true));
-        TxtStatus.Text = $"已导出 {count} 条结果到 {dialog.FileName}";
+        TxtStatus.Text = Loc.F("已导出 {0} 条结果到 {1}", count, dialog.FileName);
     }
 
     private void OnClearAlarms(object sender, RoutedEventArgs e)
     {
         _host.ClearAlarms();
         _alarms.Clear();
-        NavAlarms.Content = "报警中心";
-        TxtStatus.Text = "报警已清空";
+        NavAlarms.Content = Loc.T("报警中心");
+        TxtStatus.Text = Loc.T("报警已清空");
     }
 
     private void OnOpenLogFolder(object sender, RoutedEventArgs e)
@@ -936,7 +952,7 @@ public partial class TestModelView : UserControl, IModelView
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = "无法打开日志目录：" + ex.Message;
+            TxtStatus.Text = Loc.F("无法打开日志目录：{0}", ex.Message);
         }
     }
 
@@ -969,9 +985,9 @@ public partial class TestModelView : UserControl, IModelView
         _alarmsWindow?.Close();
         await _triggerRunner.StopAsync();
         StationList.IsEnabled = false;
-        TxtLineState.Text = "正在停机…";
+        TxtLineState.Text = Loc.T("正在停机…");
         LineStateDot.Fill = OrangeBrush;
-        TxtStatus.Text = "正在优雅停机：停止投料 → 停调度器 → 逐个停止工位 → 停设备 → 停落盘…";
+        TxtStatus.Text = Loc.T("正在优雅停机：停止投料 → 停调度器 → 逐个停止工位 → 停设备 → 停落盘…");
 
         try
         {
@@ -979,8 +995,28 @@ public partial class TestModelView : UserControl, IModelView
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = "停机异常：" + ex.Message;
+            TxtStatus.Text = Loc.F("停机异常：{0}", ex.Message);
         }
+    }
+
+    /// <summary>表格列头不走 DynamicResource（列不在可视树），统一在代码里按当前语言赋值。</summary>
+    private void LocalizeGridHeaders()
+    {
+        Loc.LocalizeGridHeaders(TriggerGrid);
+        Loc.LocalizeGridHeaders(StepGrid);
+        Loc.LocalizeGridHeaders(ParamGrid);
+        Loc.LocalizeGridHeaders(HistoryGrid);
+        Loc.LocalizeGridHeaders(AlarmGrid);
+    }
+
+    /// <summary>语言切换后刷新代码设置的文案；动态文案由 250ms 心跳自动刷新。</summary>
+    public void RefreshLocalization()
+    {
+        LocalizeGridHeaders();
+        TxtTriggerLogPath.Text = Loc.F("触发日志：{0}", TriggerLogPath);
+        RefreshBasicInfoState();
+        UpdateTestControls();
+        UpdateUi();
     }
 
     private static string Csv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";

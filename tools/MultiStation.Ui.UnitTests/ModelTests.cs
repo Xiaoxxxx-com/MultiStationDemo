@@ -29,6 +29,8 @@ internal static class ModelTests
                 SecurityLevel = 0x11,
                 Fingerprint = "MTCU-A",
                 EraseMemory = false,
+                HalTestEnabled = true,
+                HalTestCount = 50,
                 Remark = "机种切换测试",
             };
 
@@ -43,9 +45,9 @@ internal static class ModelTests
             var repeatedOrder = string.Join(" > ", reloaded.Load().Select(m => m.Name));
 
             Program.Check("MB-01",
-                defaults.Count == 4
-                    && defaultOrder == "NP12 > NP13 > ECU 烧录 > 通用机种"
-                    && migratedOrder == "NP12 > NP13 > ECU 烧录 > MTCU-A"
+                defaults.Count == 5
+                    && defaultOrder == "NP系列控制器程序烧录 > NP12 > NP13 > ECU 烧录 > 通用机种"
+                    && migratedOrder == "NP系列控制器程序烧录 > ECU 烧录 > NP12 > NP13 > MTCU-A"
                     && repeatedOrder == migratedOrder
                     && models.Any(m => m.Kind == ModelKind.Flash)
                     && loaded.Name == model.Name
@@ -56,6 +58,7 @@ internal static class ModelTests
                     && loaded.MemoryAddress == 0x0801_0000
                     && loaded.SecurityLevel == 0x11
                     && !loaded.EraseMemory
+                    && loaded.HalTestEnabled && loaded.HalTestCount == 50
                     && reloaded.LoadSelected() == model.Name,
                 $"defaults={defaults.Count} models={models.Count} name={loaded.Name} " +
                 $"request=0x{loaded.RequestId:X3} address=0x{loaded.MemoryAddress:X8}");
@@ -95,7 +98,7 @@ internal static class ModelTests
 
             Program.Check("MB-06",
                 !string.IsNullOrWhiteSpace(np12.ReportDirectory)
-                    && np12.ReportFileNamePattern == "{Model}_{SN}_{DateTime}.txt"
+                    && np12.ReportFileNamePattern == "{Model}_{ShellCode}_{Verdict}.csv"
                     && np13.ReportFileNamePattern == np12.ReportFileNamePattern,
                 $"reportDir={np12.ReportDirectory} pattern={np12.ReportFileNamePattern}");
 
@@ -123,16 +126,20 @@ internal static class ModelTests
                 }
             }
 
+            // NP12 / NP13 已合并为「NP系列控制器程序烧录」的两个配方，不参与机种切换
+            var switchable = defaults.Where(m => !m.RecipeOnly).ToList();
             Program.Check("MB-04",
-                App.SelectRelativeModel(defaults, "NP12", 1).Name == "NP13"
-                    && App.SelectRelativeModel(defaults, "NP12", -1).Name == "通用机种"
-                    && App.SelectRelativeModel(defaults, "通用机种", 1).Name == "NP12"
-                    && App.SelectRelativeModel(defaults, "NP13", -1).Name == "NP12"
-                    && App.SelectRelativeModel(defaults, "NP13", 1).Name == "ECU 烧录"
-                    && App.SelectRelativeModel(defaults, "ECU 烧录", -1).Name == "NP13"
-                    && App.SelectRelativeModel(models, "ECU 烧录", 1).Name == "MTCU-A"
-                    && App.SelectRelativeModel(defaults, "已删除机种", 1).Name == "NP12",
-                "NP12 首页、NP13 双向导航、首尾循环、自定义机种及缺失回退");
+                switchable.Count == 3
+                    && defaults.Single(m => m.Name == "NP12").RecipeOnly
+                    && defaults.Single(m => m.Name == "NP13").RecipeOnly
+                    && !defaults.Single(m => m.Name == ModelProfileStore.NpSeriesModelName).RecipeOnly
+                    && App.SelectRelativeModel(switchable, ModelProfileStore.NpSeriesModelName, 1).Name == "ECU 烧录"
+                    && App.SelectRelativeModel(switchable, ModelProfileStore.NpSeriesModelName, -1).Name == "通用机种"
+                    && App.SelectRelativeModel(switchable, "通用机种", 1).Name == ModelProfileStore.NpSeriesModelName
+                    && App.SelectRelativeModel(switchable, "ECU 烧录", -1).Name == ModelProfileStore.NpSeriesModelName
+                    && App.SelectRelativeModel(models.Where(m => !m.RecipeOnly).ToList(), "ECU 烧录", 1).Name == "MTCU-A"
+                    && App.SelectRelativeModel(switchable, "已删除机种", 1).Name == ModelProfileStore.NpSeriesModelName,
+                "NP 系列首页、机种双向导航、首尾循环、自定义机种及缺失回退");
 
             // MB-07 配置迁移到其他电脑：旧用户桌面的 E3Flash 路径自动重定位到当前桌面
             var staleRoot = @"C:\Users\80040\Desktop\E3Flash";
@@ -227,6 +234,66 @@ internal static class ModelTests
             Program.Check("MB-08",
                 accepted.Passed && accepted.ExitCode == 2 && !strict.Passed,
                 $"accepted={accepted.Passed}/{accepted.Message} strict={strict.Passed}/{strict.Message}");
+
+            // MB-11 壳体码识别产品：默认第 11~18 位为标识段，起始位 / 长度 / 映射均可自定义
+            var np12Code = "9000000381TEG91011A2609230140";
+            var np13Code = "9000000381TEG17711A2609230140";
+            var customRules = new ShellCodeRules
+            {
+                SegmentStart = 3,
+                SegmentLength = 4,
+                Rules = [new ShellCodeRule { Segment = "1234", RecipeName = "NP12" }],
+            };
+            Program.Check("MB-11",
+                ShellCodeRecipeResolver.ResolveRecipeName(np12Code) == "NP12"
+                    && ShellCodeRecipeResolver.ResolveRecipeName(np13Code) == "NP13"
+                    && ShellCodeRecipeResolver.ResolveRecipeName(np12Code.ToLowerInvariant()) == "NP12"
+                    && ShellCodeRecipeResolver.ResolveRecipeName("8000017198") is null
+                    && ShellCodeRecipeResolver.ResolveRecipeName("-") is null
+                    && ShellCodeRecipeResolver.ResolveRecipeName(null) is null
+                    && customRules.Resolve("0012349999") == "NP12"
+                    && customRules.Resolve("1234") is null,
+                $"np12={ShellCodeRecipeResolver.ResolveRecipeName(np12Code)} " +
+                $"np13={ShellCodeRecipeResolver.ResolveRecipeName(np13Code)} " +
+                $"custom={customRules.Resolve("0012349999")}");
+
+            // MB-12 两产品统计持久化：关闭程序后仍能读回，重置后清零
+            var statsDirectory = Path.Combine(
+                Path.GetTempPath(), "multistation-stats-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var stats = ProductTestStats.Load(statsDirectory);
+                stats.Add("NP12", 3, 1);
+                stats.Add("NP13", 2, 1);
+                stats.Save();
+
+                var reloadedStats = ProductTestStats.Load(statsDirectory);
+                var np12Stats = reloadedStats.Get("NP12");
+                var np13Stats = reloadedStats.Get("NP13");
+                reloadedStats.Reset();
+                reloadedStats.Save();
+
+                var clearedStats = ProductTestStats.Load(statsDirectory);
+                Program.Check("MB-12",
+                    np12Stats.Pass == 3 && np12Stats.Ng == 1 && np12Stats.Total == 4
+                        && np13Stats.Pass == 2 && np13Stats.Ng == 1 && np13Stats.Total == 3
+                        && File.Exists(Path.Combine(statsDirectory, ProductTestStats.FileName))
+                        && clearedStats.Get("NP12").Total == 0
+                        && clearedStats.Get("NP13").Total == 0,
+                    $"np12={np12Stats.Pass}/{np12Stats.Ng} np13={np13Stats.Pass}/{np13Stats.Ng} " +
+                    $"cleared={clearedStats.Get("NP12").Total}/{clearedStats.Get("NP13").Total}");
+            }
+            finally
+            {
+                try
+                {
+                    Directory.Delete(statsDirectory, recursive: true);
+                }
+                catch (IOException)
+                {
+                    // 临时目录清理失败不影响测试结论
+                }
+            }
 
             // MB-02 ECU 烧录机种使用独立测试序列（与通用序列不同，全部来自 UDS 烧录流程）
             var flashRows = FlashSequenceData.Rows;

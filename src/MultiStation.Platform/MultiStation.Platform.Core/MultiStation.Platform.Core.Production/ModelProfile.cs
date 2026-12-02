@@ -23,6 +23,9 @@ public sealed record ModelProfile
 
     public string Name { get; init; } = "默认机种";
 
+    /// <summary>仅作为烧录配方存在，不出现在机种切换列表中（如 NP12 / NP13）。</summary>
+    public bool RecipeOnly { get; init; }
+
     public string? FirmwarePath { get; init; }
 
     public int CanDeviceIndex { get; init; }
@@ -80,14 +83,17 @@ public sealed record ModelProfile
     /// <summary>Bat 步骤视为成功的退出码，逗号分隔；默认仅 0（AutoLoader 成功但返回 2 时可填 0,2）。</summary>
     public string BatSuccessExitCodes { get; init; } = "0";
 
-    /// <summary>烧录报告目录，支持占位符；为空表示不生成报告。</summary>
-    public string? ReportDirectory { get; init; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-        "E3Flash",
-        "Report");
+    /// <summary>烧录报告目录，相对路径按程序目录解析；为空表示不生成报告。</summary>
+    public string? ReportDirectory { get; init; } = "Report";
 
     /// <summary>报告文件名规则，支持 {Model}/{SN}/{CarrierID}/{ShellCode}/{Verdict}/{Date}/{Time}/{DateTime}。</summary>
-    public string ReportFileNamePattern { get; init; } = "{Model}_{SN}_{DateTime}.txt";
+    public string ReportFileNamePattern { get; init; } = "{Model}_{ShellCode}_{Verdict}.csv";
+
+    /// <summary>HAL 连续测试：开启后使用当前扫入的 SN/壳体码自动循环烧录，NG 也继续跑完。</summary>
+    public bool HalTestEnabled { get; init; }
+
+    /// <summary>HAL 连续测试总轮数（含首轮），1 表示不循环。</summary>
+    public int HalTestCount { get; init; } = 1;
 
     public uint MemoryAddress { get; init; } = 0x0800_0000;
 

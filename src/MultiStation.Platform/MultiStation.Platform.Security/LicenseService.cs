@@ -1,5 +1,7 @@
 using System.Text.Json;
 
+using MultiStation.Platform.Core.Production;
+
 namespace MultiStation.Platform.Security;
 
 /// <summary>授权文件内容。</summary>
@@ -39,6 +41,14 @@ public static class LicenseService
 
     private static string ResolveSecurityDirectory()
     {
+        // 授权文件与其它配置一起放在 SWConfig\security，首次使用把旧目录文件迁过来
+        var preferred = Path.Combine(AppConfigPaths.Root, "security");
+        if (TryCreateDirectory(preferred))
+        {
+            MigrateLegacySecurity(preferred);
+            return preferred;
+        }
+
         var candidates = new[]
         {
             Environment.GetEnvironmentVariable("MULTISTATION_SECURITY_DIR"),
@@ -67,6 +77,61 @@ public static class LicenseService
 
         // 最后一个候选为固定生成的临时目录，必定非空
         return candidates[^1]!;
+    }
+
+    private static bool TryCreateDirectory(string directory)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>把旧版 LocalAppData 下的授权文件迁到 SWConfig\security，保持授权状态不变。</summary>
+    private static void MigrateLegacySecurity(string destination)
+    {
+        var legacy = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MultiStationDemo",
+            "security");
+        try
+        {
+            if (!Directory.Exists(legacy)
+                || string.Equals(
+                    Path.GetFullPath(legacy),
+                    Path.GetFullPath(destination),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(legacy))
+            {
+                var target = Path.Combine(destination, Path.GetFileName(file));
+                if (!File.Exists(target))
+                {
+                    File.Copy(file, target);
+                }
+
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 文件被占用时保留副本，不影响新目录读取
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 迁移失败不影响程序启动
+        }
     }
 
     /// <summary>评估当前授权状态。nowOverride 仅用于测试。</summary>

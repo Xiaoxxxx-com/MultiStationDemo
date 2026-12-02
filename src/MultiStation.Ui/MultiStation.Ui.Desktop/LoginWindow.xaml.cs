@@ -1,5 +1,6 @@
 using System.Windows;
 using MultiStation.Platform.Security;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -20,7 +21,7 @@ public partial class LoginWindow : Window
     {
         if (_failedAttempts >= 5)
         {
-            TxtError.Text = "连续失败次数过多，请重启软件后重试。";
+            TxtError.Text = Loc.T("连续失败次数过多，请重启软件后重试。");
             return;
         }
 
@@ -28,7 +29,7 @@ public partial class LoginWindow : Window
         if (session is null)
         {
             _failedAttempts++;
-            TxtError.Text = $"用户名或密码错误（已失败 {_failedAttempts} 次）。";
+            TxtError.Text = Loc.F("用户名或密码错误（已失败 {0} 次）。", _failedAttempts);
             TxtPassword.Clear();
             TxtPassword.Focus();
             return;

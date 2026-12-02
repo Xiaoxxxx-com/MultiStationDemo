@@ -13,6 +13,9 @@ public sealed class IsoTpTransport(ICanInstrument bus, IsoTpOptions options) : I
     private const byte ConsecutiveFrame = 0x2;
     private const byte FlowControl = 0x3;
 
+    /// <summary>单次应答内最多重发流控帧的次数。</summary>
+    private const int MaxFlowControlRetries = 3;
+
     private readonly ICanInstrument _bus = bus;
     private readonly IsoTpOptions _options = options;
 
@@ -80,10 +83,44 @@ public sealed class IsoTpTransport(ICanInstrument bus, IsoTpOptions options) : I
         var buffer = new List<byte>(64);
         var expectedLength = -1;
         var sequence = 1;
+        var perFrameTimeout = TimeSpan.FromMilliseconds(
+            Math.Max(50, _options.MultiFrameTimeoutMilliseconds));
+        var deadline = DateTime.UtcNow + timeout;
+        var flowControlRetries = 0;
+        var receivedInBlock = 0;
 
         while (true)
         {
-            var frame = await WaitFrameAsync(timeout, cancellationToken).ConfigureAwait(false);
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                throw new TimeoutException(
+                    $"等待 0x{_options.RxId:X3} 响应超时（{timeout.TotalMilliseconds:F0}ms）");
+            }
+
+            // 多帧期间按“每帧超时”等待：ECU 的 STmin 较大或按块发送时，不会因为整段耗时超过 P2 而误判超时
+            var wait = expectedLength >= 0 && remaining > perFrameTimeout
+                ? perFrameTimeout
+                : remaining;
+
+            CanFrame frame;
+            try
+            {
+                frame = await WaitFrameAsync(wait, cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (expectedLength >= 0
+                && flowControlRetries < MaxFlowControlRetries
+                && !cancellationToken.IsCancellationRequested)
+            {
+                // 兼容 ECU 漏收流控帧：重发流控，并把整段接收窗口顺延一个多帧窗口
+                flowControlRetries++;
+                deadline = DateTime.UtcNow + perFrameTimeout;
+                receivedInBlock = 0;
+                await SendFlowControlAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            flowControlRetries = 0;
             if (frame.Data.Length == 0)
             {
                 continue;
@@ -94,27 +131,42 @@ public sealed class IsoTpTransport(ICanInstrument bus, IsoTpOptions options) : I
             {
                 case SingleFrame:
                     {
-                        var length = frame.Data[0] & 0x0F;
-                        if (length == 0 || length > frame.Data.Length - 1)
+                        var data = frame.Data;
+                        var length = data[0] & 0x0F;
+                        // CAN FD 单帧转义格式：首字节 0x00，第二字节为数据长度（可超过 7）
+                        if (length == 0
+                            && data.Length >= 2
+                            && data[1] > 0
+                            && data[1] <= data.Length - 2)
                         {
-                            throw new IOException("ISO-TP 单帧长度非法");
+                            return data[2..(2 + data[1])];
                         }
 
-                        return frame.Data[1..(1 + length)];
+                        if (length == 0 || length > data.Length - 1)
+                        {
+                            throw new IOException(
+                                $"ISO-TP 单帧长度非法（ID=0x{frame.Id:X} 数据={Convert.ToHexString(data)}）");
+                        }
+
+                        return data[1..(1 + length)];
                     }
 
                 case FirstFrame:
                     {
                         if (frame.Data.Length < 8)
                         {
-                            throw new IOException("ISO-TP 首帧长度不足 8 字节");
+                            throw new IOException(
+                                $"ISO-TP 首帧长度不足 8 字节（ID=0x{frame.Id:X} 数据={Convert.ToHexString(frame.Data)}）");
                         }
 
                         expectedLength = ((frame.Data[0] & 0x0F) << 8) | frame.Data[1];
                         buffer.Clear();
                         buffer.AddRange(frame.Data[2..]);
                         sequence = 1;
+                        receivedInBlock = 0;
                         await SendFlowControlAsync(cancellationToken).ConfigureAwait(false);
+                        // 首帧已到，后续按“每帧超时”接收，不再受 P2 整体限制
+                        deadline = DateTime.UtcNow + perFrameTimeout;
                         break;
                     }
 
@@ -132,6 +184,18 @@ public sealed class IsoTpTransport(ICanInstrument bus, IsoTpOptions options) : I
 
                         sequence = (sequence + 1) & 0x0F;
                         buffer.AddRange(frame.Data[1..]);
+                        deadline = DateTime.UtcNow + perFrameTimeout;
+                        receivedInBlock++;
+
+                        // 我方流控设置了块大小（BS>0）时，每收满一块要回一帧流控，否则 ECU 会停在等待状态
+                        if (_options.BlockSize > 0
+                            && receivedInBlock >= _options.BlockSize
+                            && buffer.Count < expectedLength)
+                        {
+                            receivedInBlock = 0;
+                            await SendFlowControlAsync(cancellationToken).ConfigureAwait(false);
+                        }
+
                         break;
                     }
 

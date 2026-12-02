@@ -158,6 +158,20 @@ internal static class InstrumentTests
         Program.Check("INS-11", reassembled.SequenceEqual(payload),
             $"sent={payload.Length} received={reassembled.Length}");
 
+        // INS-11b ISO-TP：CAN FD 转义单帧（首字节 0x00 + 长度）解析，CCU 8 字节应答即此格式
+        var fdPeer = bus.CreateEndpoint("FdPeer");
+        var fdTester = bus.CreateEndpoint("FdTester");
+        fdPeer.ConnectAsync().GetAwaiter().GetResult();
+        fdTester.ConnectAsync().GetAwaiter().GetResult();
+        var fdLink = new IsoTpTransport(fdTester, new IsoTpOptions { TxId = 0x7E4, RxId = 0x7EC });
+        var fdPayload = new byte[] { 0x62, 0xF1, 0xA9, 0x11, 0x77, 0x84, 0x23, 0x03 };
+        byte[] fdEscapeFrame = [0x00, 0x08, .. fdPayload, 0xAA, 0xAA];
+        var fdReceive = fdLink.ReceiveAsync(TimeSpan.FromSeconds(2));
+        fdPeer.SendAsync(new CanFrame(0x7EC, fdEscapeFrame)).GetAwaiter().GetResult();
+        var fdReceived = fdReceive.GetAwaiter().GetResult();
+        Program.Check("INS-11b", fdReceived.SequenceEqual(fdPayload),
+            $"received={Convert.ToHexString(fdReceived)}");
+
         // INS-12 UDS 刷写全流程：模拟 ECU 完成会话 / 安全访问 / 下载 / 校验
         var ecuNode = bus.CreateEndpoint("ECU");
         ecuNode.ConnectAsync().GetAwaiter().GetResult();

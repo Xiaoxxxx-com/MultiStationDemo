@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using System.Windows.Threading;
 using MultiStation.Platform.Core.Execution;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -79,8 +80,15 @@ public sealed class TestStepVm(TestSequenceRow row) : INotifyPropertyChanged
     public string Result
     {
         get => _result;
-        private set => Set(ref _result, value);
+        private set
+        {
+            Set(ref _result, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResultText)));
+        }
     }
+
+    /// <summary>界面显示的结果文案（中文原文按当前语言翻译，PASS / NG 原样显示）。</summary>
+    public string ResultText => Loc.T(_result);
 
     public Brush ResultBrush
     {
@@ -265,6 +273,7 @@ public sealed class SingleStationTestController : IDisposable
     private Task _cleanupTask = Task.CompletedTask;
     private Task? _shutdownTask;
     private bool _disposed;
+    private readonly Stopwatch _elapsed = new();
 
     public SingleStationTestController(
         IReadOnlyList<TestSequenceRow> rows,
@@ -310,6 +319,24 @@ public sealed class SingleStationTestController : IDisposable
 
     public bool IsRunning => _running;
 
+    /// <summary>本次测试已耗时（暂停期间不计时），未开始或已清零时显示 -。</summary>
+    public string ElapsedText => _elapsed.Elapsed == TimeSpan.Zero ? "-" : FormatElapsed(_elapsed.Elapsed);
+
+    private static string FormatElapsed(TimeSpan elapsed)
+    {
+        if (elapsed.TotalHours >= 1)
+        {
+            return $"{(int)elapsed.TotalHours}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
+        }
+
+        if (elapsed.TotalMinutes >= 1)
+        {
+            return $"{elapsed.Minutes}:{elapsed.Seconds:D2}.{elapsed.Milliseconds / 100}";
+        }
+
+        return elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) + " s";
+    }
+
     public bool IsPaused => _paused;
 
     public bool IsStepMode => _stepMode;
@@ -351,6 +378,7 @@ public sealed class SingleStationTestController : IDisposable
         StateText = "测试中";
         AddLog("开始测试");
         MarkStepEntered(0);
+        _elapsed.Restart();
         _timer.Start();
         Changed?.Invoke();
     }
@@ -365,6 +393,7 @@ public sealed class SingleStationTestController : IDisposable
         if (_paused)
         {
             _timer.Start();
+            _elapsed.Start();
             _paused = false;
             Verdict = "测试中";
             StateText = "测试中";
@@ -373,6 +402,7 @@ public sealed class SingleStationTestController : IDisposable
         else
         {
             _timer.Stop();
+            _elapsed.Stop();
             _paused = true;
             Verdict = "已暂停";
             StateText = "已暂停";
@@ -419,6 +449,7 @@ public sealed class SingleStationTestController : IDisposable
         }
 
         _timer.Stop();
+        _elapsed.Stop();
         CancelBat();
         CancelUds();
         _running = false;
@@ -459,6 +490,7 @@ public sealed class SingleStationTestController : IDisposable
             StateText = "单步执行";
             AddLog("进入单步模式");
             MarkStepEntered(0);
+            _elapsed.Restart();
             Changed?.Invoke();
             return;
         }
@@ -606,6 +638,7 @@ public sealed class SingleStationTestController : IDisposable
         BatResult result;
         try
         {
+            await ReleaseCanForExternalToolAsync().ConfigureAwait(false);
             result = await BatRunner.RunAsync(
                     file, arguments, workDirectory, timeoutMs, token, successExitCodes)
                 .ConfigureAwait(false);
@@ -618,6 +651,30 @@ public sealed class SingleStationTestController : IDisposable
         stopwatch.Stop();
         _ = _dispatcher.BeginInvoke(() => OnBatCompleted(
             index, step, session, result, stopwatch.Elapsed.TotalMilliseconds));
+    }
+
+    /// <summary>
+    /// 外部烧录工具（AutoLoader 等）会独占同一张 ZLG CAN 卡：先把本程序打开的通道与设备让出去，
+    /// 否则外部工具虽然能连上卡，但收发不到报文（报 0x321 发送 CAN 报文失败）。
+    /// 后续 UDS 步骤用到 CAN 时会按需重新打开，电源输出保持不动。
+    /// </summary>
+    private async Task ReleaseCanForExternalToolAsync()
+    {
+        if (_udsExecutor is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _udsExecutor.ReleaseCanAsync().ConfigureAwait(false);
+            _ = _dispatcher.BeginInvoke(() =>
+                AddLog("已释放 CAN 卡给外部烧录工具，后续诊断步骤会按需重新打开"));
+        }
+        catch (Exception ex)
+        {
+            _ = _dispatcher.BeginInvoke(() => AddLog($"释放 CAN 卡失败：{ex.Message}"));
+        }
     }
 
     private void OnBatCompleted(
@@ -690,7 +747,7 @@ public sealed class SingleStationTestController : IDisposable
 
         var session = _session;
         var token = _udsCts.Token;
-        AddLog($"步骤 {index + 1} 执行真实 UDS（超时 {step.TimeoutMs} ms）");
+        AddLog($"步骤 {index + 1} 执行硬件指令 {_rows[index].Command}（超时 {step.TimeoutMs} ms）");
         _ = RunUdsAsync(index, step, session, token);
     }
 
@@ -885,6 +942,7 @@ public sealed class SingleStationTestController : IDisposable
     private void FinishSession()
     {
         _timer.Stop();
+        _elapsed.Stop();
         CancelBat();
         CancelUds();
         _running = false;
@@ -954,6 +1012,7 @@ public sealed class SingleStationTestController : IDisposable
     private void ResetSession()
     {
         _timer.Stop();
+        _elapsed.Reset();
         CancelBat();
         CancelUds();
         _current = -1;

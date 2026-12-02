@@ -30,4 +30,10 @@ public sealed record IsoTpOptions
 
     /// <summary>发送多帧时等待 ECU 流控帧的超时（毫秒）。</summary>
     public int FlowControlTimeoutMilliseconds { get; init; } = 1000;
+
+    /// <summary>
+    /// 多帧接收时等待下一帧连续帧的超时（毫秒），默认 1000。
+    /// 每收到一帧会重新计时，避免整车 ECU 的 STmin 较大时整段响应超出 P2 被判超时。
+    /// </summary>
+    public int MultiFrameTimeoutMilliseconds { get; init; } = 1000;
 }

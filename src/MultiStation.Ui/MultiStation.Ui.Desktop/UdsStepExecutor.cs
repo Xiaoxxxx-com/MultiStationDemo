@@ -20,6 +20,8 @@ public interface IUdsStepExecutor : IAsyncDisposable
     Task<UdsStepResult> ExecuteAsync(TestSequenceRow row, CancellationToken cancellationToken);
 
     Task CloseAsync();
+
+    Task ReleaseCanAsync();
 }
 
 /// <summary>按烧录工作簿中的原始 PDU 执行 UDS，不参与 AutoProgramFlash。</summary>
@@ -37,9 +39,16 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
     private string? _supplierSerialHex;
     private CanChannelConfig? _mainConfig;
     private CanChannelConfig? _ccuConfig;
+    private It6322aPowerSupply? _powerSupply;
+    private string? _powerPort;
+    private string? _powerSerial;
+    private int _powerChannel = 1;
     private DateTime _lastRequestAt = DateTime.MinValue;
     private bool _sessionMarked;
     private bool _disposed;
+
+    /// <summary>脚本「重试」列为 0 时使用的默认重试次数；开始测试前按最新机种配置刷新。</summary>
+    public int DefaultRetryCount { get; set; }
 
     /// <summary>主 ECU 固定使用 CAN0（通道 0）。</summary>
     private const int MainChannelIndex = 0;
@@ -50,13 +59,14 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
     public UdsStepExecutor(ModelProfile model, Func<int, ICanInstrument>? busFactory = null)
     {
         _model = model;
+        DefaultRetryCount = Math.Max(0, model.UdsRetryCount);
         ValidateIds(model);
         _busFactory = busFactory ?? (channel => CreateBus(CurrentChannelConfig(channel)));
         // 只有真实 ZLG 通道才需要整场持有设备；测试注入的模拟通道不加载驱动
         _holdsDevice = busFactory is null;
     }
 
-    /// <summary>由烧录界面在每次开始前设置人工 SN，并逐字符转换为可打印 ASCII 字节。</summary>
+    /// <summary>由烧录界面设置人工 SN：F18C 只写入 SN 末尾 16 位，并逐字符转 ASCII。</summary>
     public void SetSupplierSerialAscii(string sn)
     {
         if (string.IsNullOrWhiteSpace(sn) || sn.Trim() == "-")
@@ -70,7 +80,12 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
             throw new FormatException("F18C SN 仅支持可打印 ASCII 字符（0x20～0x7E）");
         }
 
-        _supplierSerialHex = Convert.ToHexString(Encoding.ASCII.GetBytes(value));
+        if (value.Length < 16)
+        {
+            throw new FormatException($"SN 长度不足 16 位，无法取后 16 位写入 F18C（当前 {value.Length} 位）");
+        }
+
+        _supplierSerialHex = Convert.ToHexString(Encoding.ASCII.GetBytes(value[^16..]));
     }
 
     public async Task<UdsStepResult> ExecuteAsync(
@@ -131,9 +146,11 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
             var timeoutMs = int.TryParse(row.TimeoutMs, out var configuredTimeout) && configuredTimeout > 0
                 ? configuredTimeout
                 : 3000;
-            var retries = int.TryParse(row.Retry, out var configuredRetry) && configuredRetry > 0
+            // 脚本「重试」列与机种配置的“诊断重试次数”取较大值，避免脚本 1 次覆盖机种设置的 3 次
+            var scriptRetry = int.TryParse(row.Retry, out var configuredRetry) && configuredRetry > 0
                 ? configuredRetry
-                : Math.Max(0, _model.UdsRetryCount);
+                : 0;
+            var retries = Math.Max(scriptRetry, Math.Max(0, DefaultRetryCount));
 
             byte[]? response = null;
             for (var attempt = 0; response is null; attempt++)
@@ -144,6 +161,7 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
                 {
                     await CloseIdleChannelAsync(channel).ConfigureAwait(false);
                     await EnsureChannelAsync(channel, timeout.Token).ConfigureAwait(false);
+                    await DrainPendingFramesAsync(channel).ConfigureAwait(false);
                     await WaitRequestIntervalAsync(timeout.Token).ConfigureAwait(false);
                     var client = channel == MainChannelIndex ? _mainClient! : _ccuClient!;
                     response = await client.RequestAsync(pdu, timeout.Token).ConfigureAwait(false);
@@ -151,9 +169,13 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < retries)
                 {
                     // 按脚本「重试」列重发：ECU 偶发不应答时可自动恢复
+                    RawFrameLogger.Mark(
+                        $"UDS 请求超时，第 {attempt + 2}/{retries + 1} 次尝试 PDU={Convert.ToHexString(pdu)}");
                 }
                 catch (TimeoutException) when (attempt < retries)
                 {
+                    RawFrameLogger.Mark(
+                        $"UDS 请求超时，第 {attempt + 2}/{retries + 1} 次尝试 PDU={Convert.ToHexString(pdu)}");
                 }
             }
 
@@ -193,6 +215,28 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
         }
     }
 
+    /// <summary>丢弃通道上残留的迟到应答，避免上一步超时后的报文污染当前步骤。</summary>
+    private async Task DrainPendingFramesAsync(int channel)
+    {
+        var bus = channel == MainChannelIndex ? _mainBus : _ccuBus;
+        if (bus is null)
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+        try
+        {
+            await foreach (var _ in bus.ReceiveAsync(cts.Token).ConfigureAwait(false))
+            {
+                // 只清空队列，不参与解析
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     /// <summary>相邻两条诊断请求之间保持最小间隔，避免连续请求把 ECU 压满。</summary>
     private async Task WaitRequestIntervalAsync(CancellationToken cancellationToken)
     {
@@ -216,12 +260,60 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
         try
         {
             await DisconnectChannelsAsync().ConfigureAwait(false);
+            ClosePowerSupply();
             RawFrameLogger.Mark($"诊断会话结束 机种={_model.Name}");
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// 把 CAN 卡让给外部工具（AutoLoader 等）：关闭已打开的通道并释放设备，
+    /// 电源输出保持不变；后续诊断步骤用到 CAN 时会按需重新打开设备。
+    /// </summary>
+    public async Task ReleaseCanAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_deviceHold is null && _mainBus is null && _ccuBus is null)
+            {
+                return;
+            }
+
+            await DisconnectChannelsAsync().ConfigureAwait(false);
+            RawFrameLogger.Mark(
+                $"CAN 卡已让给外部工具 机种={_model.Name} 设备={_model.CanDeviceModel} DEV{_model.CanDeviceIndex}");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>停止或结束时关闭电源输出并释放串口，避免被测件继续带电。</summary>
+    private void ClosePowerSupply()
+    {
+        if (_powerSupply is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _powerSupply.PowerOff(_powerChannel);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        {
+            // 串口已断开时忽略，仍释放句柄
+        }
+
+        _powerSupply.Dispose();
+        _powerSupply = null;
+        _powerPort = null;
+        _powerSerial = null;
     }
 
     /// <summary>断开两个通道并释放客户端；调用方需自行持有 _gate。</summary>
@@ -542,6 +634,23 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
         Dictionary<string, string> command,
         CancellationToken cancellationToken)
     {
+        // ACTION=OPENDEVICE 只打开 CAN 卡；ACTION=OPEN（默认）初始化通道；ACTION=CLOSE 关闭通道并释放卡
+        var action = ValueOrDefault(command, "ACTION", "OPEN");
+        if (action.Equals("CLOSE", StringComparison.OrdinalIgnoreCase))
+        {
+            return await CloseCanAsync(command).ConfigureAwait(false);
+        }
+
+        if (action.Equals("OPENDEVICE", StringComparison.OrdinalIgnoreCase))
+        {
+            return OpenCanDevice();
+        }
+
+        if (!action.Equals("OPEN", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException($"CAN 指令 ACTION 只能是 OPENDEVICE、OPEN 或 CLOSE：{action}");
+        }
+
         var channel = ParseInt(command, "CHANNEL", MainChannelIndex);
         if (channel is not (MainChannelIndex or CcuChannelIndex))
         {
@@ -582,29 +691,121 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
         }
 
         await EnsureChannelAsync(channel, cancellationToken).ConfigureAwait(false);
+        var bus = channel == MainChannelIndex ? _mainBus : _ccuBus;
+        var diagnostics = bus is ZlgCanFd400UInstrument zlg
+            ? $"设备句柄=0x{zlg.DeviceHandle:X} 通道句柄=0x{zlg.ChannelHandle:X} " +
+              $"设备引用={ZlgDeviceSession.ReferenceCount(config.DeviceModel, config.DeviceIndex)} " +
+              $"驱动={zlg.LoadedDriverPath ?? "未知"}"
+            : $"通道状态={(bus is null ? "未建立" : bus.State.ToString())}";
         return new UdsStepResult(
             true,
-            "CAN 已初始化",
-            $"{config.DeviceModel} CH{channel} {config.Mode} {config.BaudRate}bps · " +
-            $"REQID=0x{config.RequestId:X} RESPID=0x{config.ResponseId:X}");
+            "CAN 已打开",
+            $"{config.DeviceModel} DEV{config.DeviceIndex} CH{channel} {config.Mode} {config.BaudRate}bps · " +
+            $"REQID=0x{config.RequestId:X} RESPID=0x{config.ResponseId:X} · " +
+            $"TERM={(config.TerminalResistor ? 1 : 0)} · {diagnostics}");
     }
 
+    /// <summary>COM=CAN,ACTION=OPENDEVICE：只打开 CAN 卡（设备）并确认可用，不初始化任何通道。</summary>
+    private UdsStepResult OpenCanDevice()
+    {
+        if (!_holdsDevice)
+        {
+            return new UdsStepResult(true, "CAN 卡已开启", "测试注入通道，跳过设备打开");
+        }
+
+        _deviceHold ??= ZlgDeviceSession.Hold(_model.CanDeviceModel, _model.CanDeviceIndex);
+        var references = ZlgDeviceSession.ReferenceCount(_model.CanDeviceModel, _model.CanDeviceIndex);
+        return new UdsStepResult(
+            true,
+            "CAN 卡已开启",
+            $"{_model.CanDeviceModel} DEV{_model.CanDeviceIndex} · 设备引用={references}");
+    }
+
+    /// <summary>
+    /// COM=CAN,ACTION=CLOSE：关闭 CAN 通道；不带 CHANNEL 时关闭全部通道并释放 CAN 卡（ZCAN_CloseDevice）。
+    /// 关闭动作作为独立测试项记录结果，详情带上关闭前的句柄与所用驱动，便于排查。
+    /// </summary>
+    private async Task<UdsStepResult> CloseCanAsync(Dictionary<string, string> command)
+    {
+        var driver = (_mainBus as ZlgCanFd400UInstrument)?.LoadedDriverPath
+            ?? (_ccuBus as ZlgCanFd400UInstrument)?.LoadedDriverPath;
+
+        if (command.TryGetValue("CHANNEL", out var channelText) && !string.IsNullOrWhiteSpace(channelText))
+        {
+            var channel = ParseInt(command, "CHANNEL", MainChannelIndex);
+            if (channel is not (MainChannelIndex or CcuChannelIndex))
+            {
+                throw new FormatException($"CAN 指令 CHANNEL 只能是 0 或 1：{channel}");
+            }
+
+            var before = DescribeChannel(channel == MainChannelIndex ? _mainBus : _ccuBus, channel);
+            await DisconnectChannelAsync(channel).ConfigureAwait(false);
+            var references = ZlgDeviceSession.ReferenceCount(_model.CanDeviceModel, _model.CanDeviceIndex);
+            return new UdsStepResult(
+                true,
+                "CAN 已关闭",
+                $"CH{channel} 已关闭 · 关闭前 {before} · 设备剩余引用={references} · 驱动={driver ?? "未加载"}");
+        }
+
+        var beforeClose = $"{DescribeChannel(_mainBus, MainChannelIndex)} {DescribeChannel(_ccuBus, CcuChannelIndex)}";
+        _mainConfig = null;
+        _ccuConfig = null;
+        await DisconnectChannelsAsync().ConfigureAwait(false);
+        var remaining = ZlgDeviceSession.ReferenceCount(_model.CanDeviceModel, _model.CanDeviceIndex);
+        var cardState = remaining == 0
+            ? "CAN 卡已释放（ZCAN_CloseDevice）"
+            : $"CAN 卡仍被 {remaining} 个通道占用";
+        return new UdsStepResult(
+            true,
+            "CAN 已关闭",
+            $"{_model.CanDeviceModel} DEV{_model.CanDeviceIndex} 全部测试通道已关闭 · {cardState} · " +
+            $"关闭前 {beforeClose} · 驱动={driver ?? "未加载"}");
+    }
+
+    /// <summary>描述通道句柄与设备句柄，用于开关卡测试项的日志。</summary>
+    private static string DescribeChannel(ICanInstrument? bus, int channel) =>
+        bus is ZlgCanFd400UInstrument zlg && zlg.State == InstrumentState.Connected
+            ? $"CH{channel}(通道句柄=0x{zlg.ChannelHandle:X}, 设备句柄=0x{zlg.DeviceHandle:X})"
+            : $"CH{channel}(未打开)";
+
     /// <summary>IT6322B/IT6332B 电源指令：OUTP=ON 按电压/限流上电，OUTP=OFF 断电。</summary>
-    private static async Task<UdsStepResult> ControlPowerAsync(
+    /// <summary>
+    /// IT6322B/IT6332B 电源指令（脚本配置）：
+    /// ACTION=CONNECT 连接串口；ACTION=SET 设置电压/限流；ACTION=ON 打开输出；
+    /// MEAS=CURR 回读电流（可带 MIN/MAX）；ACTION=OFF 关闭输出；ACTION=DISCONNECT 释放串口。
+    /// 兼容旧写法 OUTP=ON/OFF（自动连接并设置后开关输出）。
+    /// </summary>
+    private async Task<UdsStepResult> ControlPowerAsync(
         Dictionary<string, string> command,
         CancellationToken cancellationToken)
     {
-        var port = ValueOrDefault(command, "PORT", string.Empty);
-        if (port.Length == 0)
+        var action = ValueOrDefault(command, "ACTION", string.Empty).ToUpperInvariant();
+        var output = ValueOrDefault(command, "OUTP", string.Empty).ToUpperInvariant();
+        var measure = ValueOrDefault(command, "MEAS", string.Empty).ToUpperInvariant();
+        // 端口/串口参数允许只在 CONNECT 行配置，后续步骤沿用已记录的值
+        var port = ValueOrDefault(command, "PORT", _powerPort ?? string.Empty);
+        var serial = ValueOrDefault(command, "SERIAL", _powerSerial ?? It6322aPowerSupply.DefaultSerialSettings);
+        var channel = ParseInt(command, "CH", _powerChannel);
+
+        if (action == "DISCONNECT")
         {
-            throw new FormatException("电源指令缺少 PORT（电源串口）");
+            if (_powerSupply is null)
+            {
+                _powerPort = null;
+                _powerSerial = null;
+                return new UdsStepResult(true, "电源已断开", "当前没有已连接的电源，已忽略断开");
+            }
+
+            await Task.Run(ClosePowerSupply, cancellationToken).ConfigureAwait(false);
+            return new UdsStepResult(true, "电源已断开", $"电源串口已释放（{port}）");
         }
 
-        var serial = command.TryGetValue("SERIAL", out var configuredSerial) ? configuredSerial : null;
-        var channel = ParseInt(command, "CH", 1);
+        if (port.Length == 0)
+        {
+            throw new FormatException("电源指令缺少 PORT（电源串口），请先在电源连接步骤配置 PORT");
+        }
 
-        // MEAS=CURR：上电后回读产品电流，可选 MIN/MAX 判据
-        var measure = ValueOrDefault(command, "MEAS", string.Empty).ToUpperInvariant();
+        // MEAS=CURR：回读产品电流，可选 MIN/MAX 判据
         if (measure.Length > 0)
         {
             if (measure != "CURR")
@@ -622,8 +823,7 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
 
             var measured = await Task.Run(() =>
             {
-                using var supply = new It6322aPowerSupply(port, serial);
-                supply.Connect();
+                var supply = EnsurePowerSupply(port, serial, channel);
                 return supply.ReadCurrent(channel)
                     ?? throw new IOException($"电源 CH{channel} 电流回读失败");
             }, cancellationToken).ConfigureAwait(false);
@@ -639,36 +839,106 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
                     : $"CH{channel} 回读电流 {display}（{port}）");
         }
 
-        var output = ValueOrDefault(command, "OUTP", "ON").ToUpperInvariant();
-        if (output is not ("ON" or "OFF"))
+        if (output.Length > 0 && output is not ("ON" or "OFF"))
         {
             throw new FormatException($"电源 OUTP 只能是 ON/OFF：{output}");
         }
 
         var voltage = ParseDouble(command, "VOLT", 0);
         var current = ParseDouble(command, "CURR", 0);
-        await Task.Run(() =>
+
+        if (action == "SET")
         {
-            using var supply = new It6322aPowerSupply(port, serial);
-            supply.Connect();
-            if (output == "OFF")
+            if (voltage <= 0)
             {
-                supply.PowerOff(channel);
-                return;
+                throw new FormatException("电源设置指令缺少 VOLT");
             }
 
+            await Task.Run(() =>
+            {
+                EnsurePowerSupply(port, serial, channel).Set(voltage, current, channel);
+            }, cancellationToken).ConfigureAwait(false);
+            return new UdsStepResult(
+                true,
+                string.Create(CultureInfo.InvariantCulture, $"{voltage:0.##}V / {current:0.##}A"),
+                $"电源 CH{channel} 已设置 {voltage:0.##}V / {current:0.##}A（{port}）");
+        }
+
+        if (action == "ON" || output == "ON")
+        {
             if (voltage <= 0)
             {
                 throw new FormatException("电源上电指令缺少 VOLT");
             }
 
-            supply.PowerOn(voltage, current, channel);
-        }, cancellationToken).ConfigureAwait(false);
+            await Task.Run(() =>
+            {
+                var supply = EnsurePowerSupply(port, serial, channel);
+                supply.Set(voltage, current, channel);
+                supply.OutputOn(channel);
+            }, cancellationToken).ConfigureAwait(false);
+            return new UdsStepResult(
+                true,
+                "已上电",
+                $"电源 CH{channel} {voltage:0.##}V / {current:0.##}A（{port}）");
+        }
 
-        return new UdsStepResult(
-            true,
-            output == "OFF" ? "已断电" : "已上电",
-            $"电源 CH{channel} {voltage:0.##}V（{port}）");
+        if (action == "OFF" || output == "OFF")
+        {
+            if (_powerSupply is null)
+            {
+                return new UdsStepResult(true, "已断电", $"电源未连接，跳过关闭（{port}）");
+            }
+
+            await Task.Run(() =>
+            {
+                EnsurePowerSupply(port, serial, channel).PowerOff(channel);
+            }, cancellationToken).ConfigureAwait(false);
+            return new UdsStepResult(true, "已断电", $"电源 CH{channel} 输出已关闭（{port}）");
+        }
+
+        if (action.Length == 0 || action == "CONNECT")
+        {
+            // 先记住脚本中的端口，连接失败时后续步骤仍能复用同一端口并给出明确错误
+            if (_powerSupply is not null
+                && (!string.Equals(_powerPort, port, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(_powerSerial, serial, StringComparison.OrdinalIgnoreCase)))
+            {
+                // 重新连接不同串口：先释放旧连接
+                _powerSupply.Dispose();
+                _powerSupply = null;
+            }
+
+            _powerPort = port;
+            _powerSerial = serial;
+            _powerChannel = channel;
+            await Task.Run(() => EnsurePowerSupply(port, serial, channel), cancellationToken)
+                .ConfigureAwait(false);
+            return new UdsStepResult(true, "电源已连接", $"电源 CH{channel} 串口已连接（{port}）");
+        }
+
+        throw new FormatException($"电源不支持的 ACTION：{action}");
+    }
+
+    /// <summary>复用已连接的电源串口；串口或参数变化时重新连接。</summary>
+    private It6322aPowerSupply EnsurePowerSupply(string port, string serial, int channel)
+    {
+        if (_powerSupply is not null
+            && string.Equals(_powerPort, port, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(_powerSerial, serial, StringComparison.OrdinalIgnoreCase))
+        {
+            _powerChannel = channel;
+            return _powerSupply;
+        }
+
+        _powerSupply?.Dispose();
+        var supply = new It6322aPowerSupply(port, serial);
+        supply.Connect();
+        _powerSupply = supply;
+        _powerPort = port;
+        _powerSerial = serial;
+        _powerChannel = channel;
+        return supply;
     }
 
     private static string ValueOrDefault(

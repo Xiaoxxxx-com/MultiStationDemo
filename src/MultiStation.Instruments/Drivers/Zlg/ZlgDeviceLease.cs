@@ -1,3 +1,4 @@
+using MultiStation.Instruments.Logging;
 using MultiStation.Instruments.Protocol.Can.Physical;
 
 namespace MultiStation.Instruments.Drivers.Zlg;
@@ -35,6 +36,9 @@ internal sealed class ZlgDeviceLease : IDisposable
             if (Leases.TryGetValue(key, out var existing))
             {
                 existing._references++;
+                RawFrameLogger.Mark(
+                    $"CAN 设备复用 {ZlgCanApi.DescribeDevice(deviceType)} DEV{deviceIndex} " +
+                    $"句柄=0x{existing.Handle:X} 引用={existing._references} 驱动={existing.Api.LoadedPath}");
                 return existing;
             }
 
@@ -66,13 +70,29 @@ internal sealed class ZlgDeviceLease : IDisposable
 
                 var lease = new ZlgDeviceLease(key, api, handle);
                 Leases[key] = lease;
+                RawFrameLogger.Mark(
+                    $"CAN 设备打开 {ZlgCanApi.DescribeDevice(deviceType)} DEV{deviceIndex} " +
+                    $"句柄=0x{handle:X} 驱动={api.LoadedPath}");
                 return lease;
             }
+
+            RawFrameLogger.Mark(
+                $"CAN 设备打开失败 {ZlgCanApi.DescribeDevice(deviceType)} DEV{deviceIndex} " +
+                $"已尝试的驱动库：{(tried.Count == 0 ? "未找到 zlgcan.dll" : string.Join("；", tried))}");
 
             throw new IOException(
                 $"打开 {ZlgCanApi.DescribeDevice(deviceType)} 失败（设备序号 {deviceIndex}），" +
                 "请确认设备型号配置、设备已连接，且没有 ZCANPRO 或残留程序占用该设备。" +
                 $"已尝试的驱动库：{(tried.Count == 0 ? "未找到 zlgcan.dll" : string.Join("；", tried))}");
+        }
+    }
+
+    /// <summary>当前设备的通道引用数；0 表示设备未打开或已关闭。</summary>
+    public static int ReferenceCount(uint deviceType, int deviceIndex)
+    {
+        lock (Gate)
+        {
+            return Leases.TryGetValue((deviceType, deviceIndex), out var lease) ? lease._references : 0;
         }
     }
 
@@ -105,13 +125,18 @@ internal sealed class ZlgDeviceLease : IDisposable
             _references--;
             if (_references > 0)
             {
+                RawFrameLogger.Mark(
+                    $"CAN 设备释放一个引用 DEV{_key.Index} 句柄=0x{Handle:X} 剩余引用={_references}");
                 return;
             }
 
             _disposed = true;
             Leases.Remove(_key);
-            Api.CloseDevice(Handle);
+            var closed = Api.CloseDevice(Handle);
             Api.Dispose();
+            RawFrameLogger.Mark(
+                $"CAN 设备已关闭 {ZlgCanApi.DescribeDevice(_key.Type)} DEV{_key.Index} " +
+                $"句柄=0x{Handle:X} CloseDevice={closed}（驱动已卸载）");
         }
     }
 }

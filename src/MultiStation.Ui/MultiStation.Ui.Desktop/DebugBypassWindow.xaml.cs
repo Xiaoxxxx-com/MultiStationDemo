@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using MultiStation.Platform.Security;
+using MultiStation.Ui.Desktop.Localization;
 
 namespace MultiStation.Ui.Desktop;
 
@@ -31,7 +32,7 @@ public partial class DebugBypassWindow : Window
     {
         if (!int.TryParse(TxtBypassMinutes.Text.Trim(), out var amount) || amount <= 0)
         {
-            TxtBypassError.Text = "请输入大于 0 的整数时长。";
+            TxtBypassError.Text = Loc.T("请输入大于 0 的整数时长。");
             return;
         }
 
@@ -48,8 +49,10 @@ public partial class DebugBypassWindow : Window
         var duration = unit * amount;
         if (duration > PermissionBypass.MaxDuration)
         {
-            TxtBypassError.Text =
-                $"屏蔽时长不能超过 {PermissionBypass.MaxDuration.TotalDays:F0} 天（月按 30 天折算），当前为 {duration.TotalDays:F0} 天。";
+            TxtBypassError.Text = Loc.F(
+                "屏蔽时长不能超过 {0:F0} 天（月按 30 天折算），当前为 {1:F0} 天。",
+                PermissionBypass.MaxDuration.TotalDays,
+                duration.TotalDays);
             return;
         }
 
@@ -75,8 +78,12 @@ public partial class DebugBypassWindow : Window
     {
         var text = PermissionBypass.StateText;
         TxtBypassState.Text = text is null
-            ? "当前未屏蔽：权限校验按账号角色执行。"
-            : $"{text}（原因：{PermissionBypass.Reason}，到期 {PermissionBypass.Until:MM-dd HH:mm:ss}）";
+            ? Loc.T("当前未屏蔽：权限校验按账号角色执行。")
+            : Loc.F(
+                "{0}（原因：{1}，到期 {2:MM-dd HH:mm:ss}）",
+                text,
+                PermissionBypass.Reason,
+                PermissionBypass.Until);
         BtnDisableBypass.IsEnabled = text is not null;
     }
 }

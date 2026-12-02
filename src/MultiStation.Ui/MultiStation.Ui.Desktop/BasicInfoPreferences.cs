@@ -9,8 +9,7 @@ namespace MultiStation.Ui.Desktop;
 public sealed record BasicInfoPreferences
 {
     private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "MultiStationDemo",
+        MultiStation.Platform.Core.Production.AppConfigPaths.Root,
         "basic-info.json");
 
     public bool UseSn { get; init; } = true;

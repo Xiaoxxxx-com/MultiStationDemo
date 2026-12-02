@@ -7,7 +7,7 @@
         ResizeMode="NoResize"
         WindowStyle="ToolWindow"
         Background="#F4F6FA" Foreground="#1F2937"
-        FontFamily="Microsoft YaHei UI" FontSize="13">
+        FontFamily="Microsoft YaHei UI, Leelawadee UI" FontSize="13">
     <Grid Margin="20">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="220" />
@@ -22,12 +22,12 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TextBlock Text="机种列表" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock Text="{DynamicResource LocEB69B31995}" FontWeight="SemiBold" Margin="0,0,0,6" />
             <ListBox x:Name="ModelList" Grid.Row="1" SelectionChanged="OnModelSelectionChanged" />
             <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0">
-                <Button x:Name="BtnAddModel" Content="新增" Width="72" Height="30" Margin="0,0,8,0"
+                <Button x:Name="BtnAddModel" Content="{DynamicResource Loc2CD9E6CE81}" Width="72" Height="30" Margin="0,0,8,0"
                         Click="OnAddModel" />
-                <Button x:Name="BtnDeleteModel" Content="删除" Width="72" Height="30" Click="OnDeleteModel" />
+                <Button x:Name="BtnDeleteModel" Content="{DynamicResource Loc3755F56F2F}" Width="72" Height="30" Click="OnDeleteModel" />
             </StackPanel>
         </Grid>
 
@@ -40,9 +40,9 @@
             <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                        <TextBlock Text="机种配置" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock Text="{DynamicResource Loc4BD03A807B}" FontWeight="SemiBold" VerticalAlignment="Center" />
                         <Border Margin="10,0,0,0" Padding="8,2" CornerRadius="3" Background="#E0E7FF">
-                            <TextBlock x:Name="TxtKind" Text="通用测试机种" FontSize="12" Foreground="#3730A3" />
+                            <TextBlock x:Name="TxtKind" Text="{DynamicResource LocF5183379AC}" FontSize="12" Foreground="#3730A3" />
                         </Border>
                     </StackPanel>
 
@@ -57,16 +57,16 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Text="机种名称" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBlock Text="{DynamicResource Loc0AE9C2D9A3}" VerticalAlignment="Center" Margin="0,0,8,10" />
                         <TextBox x:Name="TxtName" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10" />
 
-                        <TextBlock Grid.Row="1" Text="备注" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBlock Grid.Row="1" Text="{DynamicResource LocE0361480E3}" VerticalAlignment="Center" Margin="0,0,8,10" />
                         <TextBox x:Name="TxtRemark" Grid.Row="1" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10" />
 
                         <TextBlock x:Name="TxtKindHint" Grid.Row="2" Grid.ColumnSpan="2"
-                                   Text="通用测试机种使用测试线主界面，不参与 ECU 烧录；烧录参数请切换到「ECU 烧录」机种维护。"
+                                   Text="{DynamicResource LocC107D4F03A}"
                                    Foreground="#6B7280" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
                     </Grid>
 
@@ -86,116 +86,24 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="烧录参数" FontWeight="SemiBold"
+                        <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="{DynamicResource Loc63F6983DB0}" FontWeight="SemiBold"
                                    Margin="0,0,0,10" />
 
-                        <TextBlock Grid.Row="1" Text="固件路径" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <Grid Grid.Row="1" Grid.Column="1" Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox x:Name="TxtFirmware" Height="30" Padding="6,4" VerticalContentAlignment="Center" />
-                            <Button Grid.Column="1" Content="浏览…" Width="72" Height="30" Margin="8,0,0,0"
-                                    Click="OnBrowseFirmware" />
-                        </Grid>
-
-                        <TextBlock Grid.Row="2" Text="CAN 设备序号" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtDeviceIndex" Grid.Row="2" Grid.Column="1" Height="30" Padding="6,4"
+                        <!-- CAN 通道参数由烧录脚本 COM=CAN 行提供，这里只保留打开 CAN 卡所需的设备信息 -->
+                        <TextBlock Grid.Row="1" Text="{DynamicResource Loc77B6241110}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBox x:Name="TxtDeviceIndex" Grid.Row="1" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10" />
 
-                        <TextBlock Grid.Row="3" Text="CAN 设备型号" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <ComboBox x:Name="CmbDeviceModel" Grid.Row="3" Grid.Column="1" Height="30" Margin="0,0,0,10">
+                        <TextBlock Grid.Row="2" Text="{DynamicResource LocBC3C301886}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <ComboBox x:Name="CmbDeviceModel" Grid.Row="2" Grid.Column="1" Height="30" Margin="0,0,0,10">
                             <ComboBoxItem Content="400U" />
                             <ComboBoxItem Content="200U" />
                         </ComboBox>
 
-                        <TextBlock Grid.Row="4" Text="通道序号" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtChannelIndex" Grid.Row="4" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="5" Text="通道模式" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <ComboBox x:Name="CmbMode" Grid.Row="5" Grid.Column="1" Height="30" Margin="0,0,0,10">
-                            <ComboBoxItem Content="classic" />
-                            <ComboBoxItem Content="fd" />
-                        </ComboBox>
-
-                        <TextBlock Grid.Row="6" Text="仲裁波特率" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtBaud" Grid.Row="6" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="7" Text="数据波特率" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtDataBaud" Grid.Row="7" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="8" Text="请求 ID（hex）" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtRequestId" Grid.Row="8" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="9" Text="响应 ID（hex）" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtResponseId" Grid.Row="9" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="10" Text="烧录地址（hex）" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtAddress" Grid.Row="10" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="11" Text="安全等级" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtSecurityLevel" Grid.Row="11" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="12" Text="指纹" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtFingerprint" Grid.Row="12" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="13" Text="烧录前擦除" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <CheckBox x:Name="ChkErase" Grid.Row="13" Grid.Column="1" Content="执行擦除例程 0xFF00"
-                                  VerticalAlignment="Center" Margin="0,0,0,10" />
-
-                        <TextBlock Grid.Row="14" Text="电源串口" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtPowerPort" Grid.Row="14" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="IT6322B/IT6332B 串口名，如 COM3；留空则烧录前不上电" />
-
-                        <TextBlock Grid.Row="15" Text="电源电压(V)" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtPowerVoltage" Grid.Row="15" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="NP12 填 12，NP13 填 24；0 表示不上电" />
-
-                        <TextBlock Grid.Row="16" Text="电源限流(A)" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtPowerCurrent" Grid.Row="16" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="电源输出通道限流，默认 3A" />
-
-                        <TextBlock Grid.Row="17" Text="串口参数" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtPowerSerial" Grid.Row="17" Grid.Column="1" Height="30" Padding="6,4"
-                                 VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="波特率,数据位,校验(N/E/O),停止位(1/2)，默认 9600,8,N,1" />
-
-                        <TextBlock Grid.Row="18" Text="输出通道" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <ComboBox x:Name="CmbPowerChannel" Grid.Row="18" Grid.Column="1" Height="30" Margin="0,0,0,10">
-                            <ComboBoxItem Content="CH1" />
-                            <ComboBoxItem Content="CH2" />
-                        </ComboBox>
-
-                        <TextBlock Grid.Row="19" Text="报告目录" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <Grid Grid.Row="19" Grid.Column="1" Margin="0,0,0,10">
+                        <TextBlock Grid.Row="3" Text="{DynamicResource Loc9327CD5682}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <Grid Grid.Row="3" Grid.Column="1" Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -203,40 +111,125 @@
                             <TextBox x:Name="TxtReportDirectory" Height="30" Padding="6,4"
                                      VerticalContentAlignment="Center"
                                      ToolTip="支持 {Model}、{Date} 等占位符；留空表示不生成报告" />
-                            <Button Grid.Column="1" Content="浏览…" Width="72" Height="30" Margin="8,0,0,0"
+                            <Button Grid.Column="1" Content="{DynamicResource Loc01463DD05C}" Width="72" Height="30" Margin="8,0,0,0"
                                     Click="OnBrowseReportDirectory" />
                         </Grid>
 
-                        <TextBlock Grid.Row="20" Text="报告文件名" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtReportFileName" Grid.Row="20" Grid.Column="1" Height="30" Padding="6,4"
+                        <TextBlock Grid.Row="4" Text="{DynamicResource LocD68D22507E}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBox x:Name="TxtReportFileName" Grid.Row="4" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="{}{Model} {SN} {CarrierID} {ShellCode} {Verdict} {Date} {Time} {DateTime}，如 {Model}_{SN}_{DateTime}.txt" />
+                                 ToolTip="{}{Model} {ShellCode} {Verdict} {SN} {CarrierID} {Date} {Time} {DateTime}，如 {Model}_{ShellCode}_{Verdict}.csv；报告自动存到 yyyyMMdd 日期子文件夹" />
 
-                        <TextBlock Grid.Row="21" Text="Bat 成功退出码" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtBatSuccessCodes" Grid.Row="21" Grid.Column="1" Height="30" Padding="6,4"
+                        <TextBlock Grid.Row="5" Text="{DynamicResource Loc74FA504E9B}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBox x:Name="TxtBatSuccessCodes" Grid.Row="5" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="逗号分隔，如 0,2；AutoLoader 刷写成功后返回 2 时填 0,2" />
+                                 ToolTip="{DynamicResource Loc1E3C83ED59}" />
 
-                        <TextBlock Grid.Row="22" Text="诊断间隔(ms)" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtUdsInterval" Grid.Row="22" Grid.Column="1" Height="30" Padding="6,4"
+                        <TextBlock Grid.Row="6" Text="{DynamicResource LocD2DE7C7B8F}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBox x:Name="TxtUdsInterval" Grid.Row="6" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="相邻两条 UDS 请求之间的最小间隔，默认 20ms；0 表示不限制" />
+                                 ToolTip="{DynamicResource Loc20FB782785}" />
 
-                        <TextBlock Grid.Row="23" Text="诊断重试次数" VerticalAlignment="Center" Margin="0,0,8,10" />
-                        <TextBox x:Name="TxtUdsRetry" Grid.Row="23" Grid.Column="1" Height="30" Padding="6,4"
+                        <TextBlock Grid.Row="7" Text="{DynamicResource Loc28272243F7}" VerticalAlignment="Center" Margin="0,0,8,10" />
+                        <TextBox x:Name="TxtUdsRetry" Grid.Row="7" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="脚本「重试」列为 0 时使用该次数；0 表示不重试" />
+                                 ToolTip="{DynamicResource LocAF51373F3B}" />
+
+                        <CheckBox x:Name="ChkHalTest" Grid.Row="8" Grid.ColumnSpan="2"
+                                  Content="{DynamicResource Loc41B7BB694D}"
+                                  ToolTip="{DynamicResource Loc87654B7553}" />
+
+                        <TextBlock Grid.Row="9" Text="{DynamicResource LocC5E7A9450F}" VerticalAlignment="Center" Margin="0,8,8,0" />
+                        <TextBox x:Name="TxtHalCount" Grid.Row="9" Grid.Column="1" Height="30" Padding="6,4"
+                                 VerticalContentAlignment="Center" Margin="0,8,0,0"
+                                 ToolTip="{DynamicResource LocEB7F80E7AF}" />
+                    </Grid>
+
+                    <!-- 壳体码规则：全局生效，决定扫码后自动切换到哪个烧录配方 -->
+                    <Grid x:Name="ShellRuleGrid" Margin="0,20,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="120" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="{DynamicResource LocBEAFAEBCDC}"
+                                   FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                        <TextBlock Grid.Row="1" Text="{DynamicResource Loc440A7CE63C}" VerticalAlignment="Center"
+                                   Margin="0,0,8,10" ToolTip="{DynamicResource Loc4095E1D3A3}" />
+                        <TextBox x:Name="TxtRuleStart" Grid.Row="1" Grid.Column="1" Height="30" Padding="6,4"
+                                 VerticalContentAlignment="Center" Margin="0,0,0,10"
+                                 ToolTip="{DynamicResource Loc4095E1D3A3}" />
+
+                        <TextBlock Grid.Row="2" Text="{DynamicResource Loc454BE316DB}" VerticalAlignment="Center"
+                                   Margin="0,0,8,10" ToolTip="{DynamicResource LocE1EBA1D7A1}" />
+                        <TextBox x:Name="TxtRuleLength" Grid.Row="2" Grid.Column="1" Height="30" Padding="6,4"
+                                 VerticalContentAlignment="Center" Margin="0,0,0,10"
+                                 ToolTip="{DynamicResource LocE1EBA1D7A1}" />
+
+                        <Grid Grid.Row="3" Grid.ColumnSpan="2" Margin="0,2,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="72" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource LocF9AC125611}" FontSize="12" Foreground="#6B7280" />
+                            <TextBlock Grid.Column="1" Text="{DynamicResource Loc337807384F}" FontSize="12"
+                                       Foreground="#6B7280" Margin="8,0,0,0" />
+                        </Grid>
+
+                        <StackPanel Grid.Row="4" Grid.ColumnSpan="2">
+                            <ItemsControl x:Name="RuleList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="150" />
+                                                <ColumnDefinition Width="72" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Text="{Binding Segment, UpdateSourceTrigger=PropertyChanged}"
+                                                     Height="28" Padding="6,2" VerticalContentAlignment="Center" />
+                                            <TextBox Grid.Column="1" Text="{Binding RecipeName, UpdateSourceTrigger=PropertyChanged}"
+                                                     Height="28" Padding="6,2" VerticalContentAlignment="Center" Margin="8,0,0,0" />
+                                            <Button Grid.Column="2" Content="{DynamicResource Loc3755F56F2F}" Height="28"
+                                                    Margin="8,0,0,0" Click="OnDeleteShellRule" Tag="{Binding}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button x:Name="BtnAddShellRule" Content="{DynamicResource Loc945C08E42D}"
+                                    Width="96" Height="28" HorizontalAlignment="Left" Margin="0,4,0,0"
+                                    Click="OnAddShellRule" />
+                            <TextBlock Text="{DynamicResource Loc280132B610}" Foreground="#6B7280" FontSize="12"
+                                       TextWrapping="Wrap" Margin="0,6,0,0" />
+                        </StackPanel>
                     </Grid>
 
                     <TextBlock x:Name="TxtError" Foreground="#DC2626" TextWrapping="Wrap" Margin="0,8,0,0" />
                 </StackPanel>
             </ScrollViewer>
 
-            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                <Button x:Name="BtnSaveModel" Content="保存" Width="88" Height="32" Margin="0,0,8,0" Click="OnSave" />
-                <Button x:Name="BtnApplyModel" Content="切换使用" Width="96" Height="32" Margin="0,0,8,0"
-                        IsDefault="True" Click="OnApply" Background="#2563EB" Foreground="White" BorderThickness="0" />
-                <Button x:Name="BtnCloseModel" Content="关闭" Width="88" Height="32" Click="OnClose" />
+            <StackPanel Grid.Row="1" Margin="0,14,0,0">
+                <CheckBox x:Name="ChkSimulateSlave" Content="{DynamicResource LocAF9DAC8E42}"
+                          ToolTip="{DynamicResource Loc31A8C749E3}"
+                          Checked="OnSimulateSlaveChanged" Unchecked="OnSimulateSlaveChanged" />
+                <CheckBox x:Name="ChkShellCodePokaYoke" Content="{DynamicResource Loc69089F1639}"
+                          ToolTip="{DynamicResource Loc504B66E53F}" Margin="0,6,0,0"
+                          Checked="OnShellCodePokaYokeChanged" Unchecked="OnShellCodePokaYokeChanged" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                    <Button x:Name="BtnSaveModel" Content="{DynamicResource LocFADF24DBC5}" Width="88" Height="32" Margin="0,0,8,0" Click="OnSave" />
+                    <Button x:Name="BtnApplyModel" Content="{DynamicResource Loc440DCD4A60}" Width="96" Height="32" Margin="0,0,8,0"
+                            IsDefault="True" Click="OnApply" Background="#2563EB" Foreground="White" BorderThickness="0" />
+                    <Button x:Name="BtnCloseModel" Content="{DynamicResource Loc6C14BD7F6F}" Width="88" Height="32" Click="OnClose" />
+                </StackPanel>
             </StackPanel>
         </Grid>
     </Grid>

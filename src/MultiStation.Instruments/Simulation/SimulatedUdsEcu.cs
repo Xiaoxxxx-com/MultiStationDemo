@@ -9,13 +9,23 @@ namespace MultiStation.Instruments.Simulation;
 /// 用于没有真实 ECU 时验证 ISO-TP + UDS + 烧录脚本链路。
 /// 安全访问算法与脚本默认算法一致（逐字节异或 0xA5）。
 /// </summary>
-public sealed class SimulatedUdsEcu(ICanInstrument bus, IsoTpOptions options) : IAsyncDisposable
+/// <param name="readData">
+/// 22 服务的应答数据表（DID → 数据）。为空时使用内置的 VIN / 软件版本示例值。
+/// </param>
+/// <param name="acceptAnyKey">true 时安全访问接受任意密匙（脚本使用固定密匙时开启）。</param>
+public sealed class SimulatedUdsEcu(
+    ICanInstrument bus,
+    IsoTpOptions options,
+    IReadOnlyDictionary<ushort, byte[]>? readData = null,
+    bool acceptAnyKey = false) : IAsyncDisposable
 {
     private static readonly byte[] Vin = Encoding.ASCII.GetBytes("LSVAA1234567890");
     private static readonly byte[] SoftwareVersion = Encoding.ASCII.GetBytes("SW-01.00.00");
 
     private readonly ICanInstrument _bus = bus;
     private readonly IsoTpOptions _options = options;
+    private readonly IReadOnlyDictionary<ushort, byte[]>? _readData = readData;
+    private readonly Dictionary<ushort, byte[]> _written = [];
     private readonly CancellationTokenSource _cts = new();
     private readonly List<byte> _downloaded = [];
     private byte[] _lastSeed = [];
@@ -89,6 +99,18 @@ public sealed class SimulatedUdsEcu(ICanInstrument bus, IsoTpOptions options) : 
             case UdsService.ReadDataByIdentifier when request.Length >= 3:
                 {
                     var did = (ushort)((request[1] << 8) | request[2]);
+                    // 已通过 2E 写入过的 DID 读回来就是写入值（优先于序列期望值）
+                    if (_written.TryGetValue(did, out var written))
+                    {
+                        return Merge([0x62, request[1], request[2]], written);
+                    }
+
+                    // 序列里配置了期望值的 DID 按期望值应答，保证模拟流程的判定结果与真实规则一致
+                    if (_readData is not null && _readData.TryGetValue(did, out var configured))
+                    {
+                        return Merge([0x62, request[1], request[2]], configured);
+                    }
+
                     return did switch
                     {
                         0xF190 => Merge([0x62, 0xF1, 0x90], Vin),
@@ -108,12 +130,13 @@ public sealed class SimulatedUdsEcu(ICanInstrument bus, IsoTpOptions options) : 
 
                     var expected = UdsSecurityAccess.XorKey(_lastSeed);
                     var provided = request.Length > 2 ? request[2..] : [];
-                    return provided.SequenceEqual(expected)
+                    return acceptAnyKey || provided.SequenceEqual(expected)
                         ? [(byte)0x67, subFunction]
                         : [0x7F, service, 0x35];
                 }
 
             case UdsService.WriteDataByIdentifier when request.Length >= 3:
+                _written[(ushort)((request[1] << 8) | request[2])] = request[3..];
                 return [(byte)0x6E, request[1], request[2]];
 
             case UdsService.RoutineControl when request.Length >= 4:
