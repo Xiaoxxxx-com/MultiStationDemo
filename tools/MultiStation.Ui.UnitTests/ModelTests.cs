@@ -137,7 +137,7 @@ internal static class ModelTests
                     && App.SelectRelativeModel(switchable, ModelProfileStore.NpSeriesModelName, -1).Name == "通用机种"
                     && App.SelectRelativeModel(switchable, "通用机种", 1).Name == ModelProfileStore.NpSeriesModelName
                     && App.SelectRelativeModel(switchable, "ECU 烧录", -1).Name == ModelProfileStore.NpSeriesModelName
-                    && App.SelectRelativeModel(models.Where(m => !m.RecipeOnly).ToList(), "ECU 烧录", 1).Name == "MTCU-A"
+                    && App.SelectRelativeModel([.. models.Where(m => !m.RecipeOnly)], "ECU 烧录", 1).Name == "MTCU-A"
                     && App.SelectRelativeModel(switchable, "已删除机种", 1).Name == ModelProfileStore.NpSeriesModelName,
                 "NP 系列首页、机种双向导航、首尾循环、自定义机种及缺失回退");
 

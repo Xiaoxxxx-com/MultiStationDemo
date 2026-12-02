@@ -107,7 +107,9 @@ public sealed class NamingConventionAnalyzer : DiagnosticAnalyzer
     {
         foreach (var segment in ns.Split('.'))
         {
-            if (RuleIds.ForbiddenSegments.Contains(segment, StringComparer.OrdinalIgnoreCase))
+            if (Array.Exists(
+                    RuleIds.ForbiddenSegments,
+                    forbidden => string.Equals(forbidden, segment, StringComparison.OrdinalIgnoreCase)))
             {
                 return segment;
             }
@@ -117,8 +119,8 @@ public sealed class NamingConventionAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool IsGenerated(string relativePath)
-        => relativePath.Contains(".g.cs", StringComparison.OrdinalIgnoreCase)
-           || relativePath.Contains(".designer.cs", StringComparison.OrdinalIgnoreCase);
+        => relativePath.IndexOf(".g.cs", StringComparison.OrdinalIgnoreCase) >= 0
+           || relativePath.IndexOf(".designer.cs", StringComparison.OrdinalIgnoreCase) >= 0;
 
     /// <summary>取相对路径；不在项目目录下时返回 null（netstandard2.0 无 Path.GetRelativePath）。</summary>
     private static string? TryMakeRelative(string root, string path)

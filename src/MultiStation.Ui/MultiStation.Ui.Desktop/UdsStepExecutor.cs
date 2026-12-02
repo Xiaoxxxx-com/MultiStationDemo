@@ -50,6 +50,9 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
     /// <summary>脚本「重试」列为 0 时使用的默认重试次数；开始测试前按最新机种配置刷新。</summary>
     public int DefaultRetryCount { get; set; }
 
+    /// <summary>当前机种的诊断请求间隔（毫秒）；开始测试前按最新机种配置刷新。</summary>
+    public int RequestIntervalMs { get; set; }
+
     /// <summary>主 ECU 固定使用 CAN0（通道 0）。</summary>
     private const int MainChannelIndex = 0;
 
@@ -60,6 +63,7 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
     {
         _model = model;
         DefaultRetryCount = Math.Max(0, model.UdsRetryCount);
+        RequestIntervalMs = Math.Max(0, model.UdsRequestIntervalMs);
         ValidateIds(model);
         _busFactory = busFactory ?? (channel => CreateBus(CurrentChannelConfig(channel)));
         // 只有真实 ZLG 通道才需要整场持有设备；测试注入的模拟通道不加载驱动
@@ -164,7 +168,16 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
                     await DrainPendingFramesAsync(channel).ConfigureAwait(false);
                     await WaitRequestIntervalAsync(timeout.Token).ConfigureAwait(false);
                     var client = channel == MainChannelIndex ? _mainClient! : _ccuClient!;
-                    response = await client.RequestAsync(pdu, timeout.Token).ConfigureAwait(false);
+                    try
+                    {
+                        response = await client.RequestAsync(pdu, timeout.Token).ConfigureAwait(false);
+                    }
+                    catch (UdsNegativeResponseException ex) when (attempt < retries)
+                    {
+                        // 脚本「重试」列与机种“诊断重试次数”对否定响应（NRC）同样生效
+                        RawFrameLogger.Mark(
+                            $"UDS 否定响应 NRC=0x{(byte)ex.Code:X2}，第 {attempt + 2}/{retries + 1} 次尝试 PDU={Convert.ToHexString(pdu)}");
+                    }
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < retries)
                 {
@@ -240,7 +253,7 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
     /// <summary>相邻两条诊断请求之间保持最小间隔，避免连续请求把 ECU 压满。</summary>
     private async Task WaitRequestIntervalAsync(CancellationToken cancellationToken)
     {
-        var interval = _model.UdsRequestIntervalMs;
+        var interval = RequestIntervalMs;
         if (interval > 0 && _lastRequestAt != DateTime.MinValue)
         {
             var elapsed = (DateTime.UtcNow - _lastRequestAt).TotalMilliseconds;
@@ -657,6 +670,14 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
             throw new FormatException($"CAN 指令 CHANNEL 只能是 0 或 1：{channel}");
         }
 
+        // 请求/响应 ID 严格按脚本：脚本没写就沿用本通道上一次的初始化值，无处可沿用时报错，
+        // 不再按通道号猜测主/从 ECU 的默认 ID
+        var previous = channel == MainChannelIndex ? _mainConfig : _ccuConfig;
+        var requestId = ParseHexId(command, "REQID") ?? previous?.RequestId
+            ?? throw new FormatException($"CAN 初始化缺少 REQID（CHANNEL={channel}），请在脚本中填写请求 ID");
+        var responseId = ParseHexId(command, "RESPID") ?? previous?.ResponseId
+            ?? throw new FormatException($"CAN 初始化缺少 RESPID（CHANNEL={channel}），请在脚本中填写响应 ID");
+
         var terminal = ValueOrDefault(command, "TERM", "0");
         var config = new CanChannelConfig(
             ValueOrDefault(command, "DEVICE", _model.CanDeviceModel),
@@ -665,16 +686,13 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
             ValueOrDefault(command, "MODE", _model.CanMode),
             ParseUInt(command, "BAUD", _model.BaudRate),
             ParseUInt(command, "DBIT", _model.DataBaudRate),
-            ParseHexId(command, "REQID",
-                channel == MainChannelIndex ? _model.RequestId : _model.CcuRequestId),
-            ParseHexId(command, "RESPID",
-                channel == MainChannelIndex ? _model.ResponseId : _model.CcuResponseId),
+            requestId,
+            responseId,
             terminal is "1"
                 || terminal.Equals("true", StringComparison.OrdinalIgnoreCase)
                 || terminal.Equals("on", StringComparison.OrdinalIgnoreCase));
 
         ZlgCanApi.ResolveDeviceType(config.DeviceModel);
-        var previous = channel == MainChannelIndex ? _mainConfig : _ccuConfig;
         if (channel == MainChannelIndex)
         {
             _mainConfig = config;
@@ -985,12 +1003,12 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
             : throw new FormatException($"{key} 不是有效数值：{text}");
     }
 
-    /// <summary>解析十六进制 UDS ID，支持 0x 前缀；非法值直接失败。</summary>
-    private static int ParseHexId(Dictionary<string, string> command, string key, int fallback)
+    /// <summary>解析十六进制 UDS ID，支持 0x 前缀；脚本未填写时返回 null，非法值直接失败。</summary>
+    private static int? ParseHexId(Dictionary<string, string> command, string key)
     {
         if (!command.TryGetValue(key, out var text) || string.IsNullOrWhiteSpace(text))
         {
-            return fallback;
+            return null;
         }
 
         var value = text.Trim();

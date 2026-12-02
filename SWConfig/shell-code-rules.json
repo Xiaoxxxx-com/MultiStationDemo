@@ -1,0 +1,14 @@
+{
+  "SegmentStart": 11,
+  "SegmentLength": 8,
+  "Rules": [
+    {
+      "Segment": "TEG91011",
+      "RecipeName": "NP12"
+    },
+    {
+      "Segment": "TEG17711",
+      "RecipeName": "NP13"
+    }
+  ]
+}

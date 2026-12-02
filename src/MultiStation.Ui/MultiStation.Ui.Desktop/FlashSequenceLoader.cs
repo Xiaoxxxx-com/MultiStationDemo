@@ -601,9 +601,11 @@ public static class FlashSequenceLoader
 
         using var stream = entry.Open();
         var document = XDocument.Load(stream);
-        return document.Descendants(_ns + "si")
-            .Select(item => string.Concat(item.Descendants(_ns + "t").Select(text => text.Value)))
-            .ToArray();
+        return
+        [
+            .. document.Descendants(_ns + "si")
+                .Select(item => string.Concat(item.Descendants(_ns + "t").Select(text => text.Value))),
+        ];
     }
 
     private static Dictionary<string, string> ReadCells(XElement row, string[] sharedStrings)
@@ -612,7 +614,7 @@ public static class FlashSequenceLoader
         foreach (var cell in row.Elements(_ns + "c"))
         {
             var reference = cell.Attribute("r")?.Value ?? string.Empty;
-            var column = new string(reference.TakeWhile(char.IsLetter).ToArray());
+            var column = new string([.. reference.TakeWhile(char.IsLetter)]);
             if (column.Length == 0)
             {
                 continue;

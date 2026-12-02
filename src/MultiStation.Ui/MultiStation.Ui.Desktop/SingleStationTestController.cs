@@ -1,4 +1,4 @@
-﻿﻿using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -599,7 +599,7 @@ public sealed class SingleStationTestController : IDisposable
     /// <summary>启动 Bat 步骤：后台执行，完成后回到界面线程写结果。</summary>
     private void BeginBat(int index, TestStepVm step)
     {
-        var bat = ParseBatCommand(step.Command);
+        var (batFile, batArguments, batWorkDirectory) = ParseBatCommand(step.Command);
         var timeoutMs = int.TryParse(step.TimeoutMs, out var parsed) && parsed > 0
             ? parsed
             : BatRunner.DefaultTimeoutMs;
@@ -614,12 +614,12 @@ public sealed class SingleStationTestController : IDisposable
 
         var session = _session;
         var token = _batCts.Token;
-        var displayArgs = string.IsNullOrWhiteSpace(bat.Arguments) ? string.Empty : " " + bat.Arguments;
-        AddLog($"步骤 {index + 1} 调用批处理 {bat.File}{displayArgs}（超时 {timeoutMs} ms，" +
+        var displayArgs = string.IsNullOrWhiteSpace(batArguments) ? string.Empty : " " + batArguments;
+        AddLog($"步骤 {index + 1} 调用批处理 {batFile}{displayArgs}（超时 {timeoutMs} ms，" +
             $"成功退出码 {successCodes ?? "0"}）");
 
         _ = RunBatAsync(
-            index, step, session, bat.File, bat.Arguments, bat.WorkDirectory,
+            index, step, session, batFile, batArguments, batWorkDirectory,
             timeoutMs, successCodes, token);
     }
 

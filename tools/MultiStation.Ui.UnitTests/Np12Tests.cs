@@ -77,11 +77,11 @@ internal static class Np12Tests
                             "SID=2E,DID=F18B,DATA={flash_date}", StringComparison.Ordinal))
                         && rows.Any(row => row.Command.Contains(
                             "SID=22,DID=F191", StringComparison.Ordinal)
-                            && row.Equal == "1211015801")
+                            && row.Equal == "1271720001")
                         && rows.Any(row => row.Command.Contains(
                             "SID=2E,DID=F18C,DATA={F18C}", StringComparison.Ordinal))
                         && rows.Any(row => row.Command.Contains(
-                            "SID=2E,DID=F191,DATA=1211015801", StringComparison.Ordinal))
+                            "SID=2E,DID=F191,DATA=1271720001", StringComparison.Ordinal))
                         && sequence.RequiresSupplierSerial,
                     $"rows={rows.Count} mainReads={mainReads.Length} ccuReads={ccuRows.Length} " +
                     $"f18c={sequence.RequiresSupplierSerial}");
@@ -135,11 +135,11 @@ internal static class Np12Tests
                             "SID=2E,DID=F18B,DATA={flash_date}", StringComparison.Ordinal))
                         && rows.Any(row => row.Command.Contains(
                             "SID=22,DID=F191", StringComparison.Ordinal)
-                            && row.Equal == "1211015801")
+                            && row.Equal == "1271720001")
                         && rows.Any(row => row.Command.Contains(
                             "SID=2E,DID=F18C,DATA={F18C}", StringComparison.Ordinal))
                         && rows.Any(row => row.Command.Contains(
-                            "SID=2E,DID=F191,DATA=1211015801", StringComparison.Ordinal))
+                            "SID=2E,DID=F191,DATA=1271720001", StringComparison.Ordinal))
                         && sequence.RequiresSupplierSerial,
                     $"rows={rows.Count} mainReads={mainReads.Length} ccuReads={ccuRows.Length} " +
                     $"f18c={sequence.RequiresSupplierSerial}");
@@ -283,7 +283,7 @@ internal static class Np12Tests
                 executor.SetSupplierSerialAscii("12345678901234567"));
             executor.SetSupplierSerialAscii("1121830A00000002");
             var f18c = Execute(executor, UdsRow("2EF18C", data: "{F18C}"));
-            var f191 = Execute(executor, UdsRow("2EF191", data: "1211015801"));
+            var f191 = Execute(executor, UdsRow("2EF191", data: "1271720001"));
             Program.Check("NP12-05",
                 !missingSerial.Passed && blankRejected && dashRejected && unicodeRejected && controlRejected
                     && longAccepted && f18c.Passed && f191.Passed
@@ -295,7 +295,7 @@ internal static class Np12Tests
                             0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x32,
                         })
                     && mainNode.Requests[^1].SequenceEqual(
-                        new byte[] { 0x2E, 0xF1, 0x91, 0x12, 0x11, 0x01, 0x58, 0x01 }),
+                        new byte[] { 0x2E, 0xF1, 0x91, 0x12, 0x71, 0x72, 0x00, 0x01 }),
                 $"missing={missingSerial.Passed} blank={blankRejected} dash={dashRejected} " +
                 $"unicode={unicodeRejected} control={controlRejected} long={longAccepted} f18c={f18c.Passed} " +
                 $"f191={f191.Passed} frames={mainTester.SentFrames.Count}");

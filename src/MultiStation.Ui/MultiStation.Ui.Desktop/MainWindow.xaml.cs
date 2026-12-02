@@ -27,13 +27,13 @@ public partial class MainWindow : Window, IDisposable
     private static readonly Brush MutedBrush = CreateBrush(0x6B, 0x72, 0x80);
 
     private readonly ModelProfileStore _modelStore;
-    private ModelProfile _activeModel;
+    private readonly ModelProfile _activeModel;
     private ModelProfile? _activeRecipe;
     private readonly string _configDirectory;
     private readonly IModelView _modelView;
     private readonly DispatcherTimer _clockTimer;
     private bool _closing;
-    private bool _loadingLanguage;
+    private readonly bool _loadingLanguage;
 
     public MainWindow(ModelProfile model)
     {

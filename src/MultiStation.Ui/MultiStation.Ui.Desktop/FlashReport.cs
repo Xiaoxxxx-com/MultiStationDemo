@@ -37,16 +37,15 @@ public sealed record FlashReportInfo(
 /// 占位符：{Model} {SN} {CarrierID} {ShellCode} {Recipe} {Verdict}
 /// {Date} {Time} {DateTime}，也可写 {Date:yyyy-MM-dd} 这类自定义格式。
 /// </summary>
-public static class FlashReport
+public static partial class FlashReport
 {
     public const string DefaultFileNamePattern = "{Model}_{ShellCode}_{Verdict}.csv";
 
     /// <summary>CSV 使用带 BOM 的 UTF-8，保证 Excel 直接打开中文不乱码。</summary>
     private static readonly Encoding CsvEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
 
-    private static readonly Regex TimeFormatToken = new(
-        @"\{(Date|Time|DateTime):([^}]+)\}",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    [GeneratedRegex(@"\{(Date|Time|DateTime):([^}]+)\}", RegexOptions.IgnoreCase)]
+    private static partial Regex TimeFormatToken();
 
     public static bool IsEnabled(string? directory) => !string.IsNullOrWhiteSpace(directory);
 
@@ -116,7 +115,7 @@ public static class FlashReport
             .Replace("{Time}", now.ToString("HHmmss", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
             .Replace("{DateTime}", now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
 
-        return TimeFormatToken.Replace(text, match =>
+        return TimeFormatToken().Replace(text, match =>
         {
             var format = match.Groups[2].Value;
             try

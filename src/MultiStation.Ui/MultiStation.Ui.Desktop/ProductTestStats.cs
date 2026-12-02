@@ -17,7 +17,7 @@ public sealed record ProductTestCount
 /// 两产品累计测试数据：保存在 test-stats.json，关闭程序后仍保留；
 /// 供「测试结果」下方的两产品统计区读取与重置。
 /// </summary>
-public sealed class ProductTestStats
+public sealed class ProductTestStats(string? directory = null)
 {
     public const string FileName = "test-stats.json";
 
@@ -27,17 +27,12 @@ public sealed class ProductTestStats
         PropertyNameCaseInsensitive = true,
     };
 
-    private readonly string _filePath;
-
-    public ProductTestStats(string? directory = null)
-    {
-        _filePath = Path.Combine(
-            directory ?? MultiStation.Platform.Core.Production.AppConfigPaths.Root,
-            FileName);
-    }
+    private readonly string _filePath = Path.Combine(
+        directory ?? MultiStation.Platform.Core.Production.AppConfigPaths.Root,
+        FileName);
 
     /// <summary>按配方名（NP12 / NP13）保存的累计 PASS / NG。</summary>
-    public Dictionary<string, ProductTestCount> Products { get; init; } = new();
+    public Dictionary<string, ProductTestCount> Products { get; init; } = [];
 
     public string FilePath => _filePath;
 
@@ -82,7 +77,7 @@ public sealed class ProductTestStats
                     File.ReadAllText(stats._filePath), JsonOptions);
                 return new ProductTestStats(directory)
                 {
-                    Products = loaded?.Products ?? new Dictionary<string, ProductTestCount>(),
+                    Products = loaded?.Products ?? [],
                 };
             }
         }

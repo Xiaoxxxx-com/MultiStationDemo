@@ -9,7 +9,7 @@ namespace MultiStation.Instruments.Drivers.Zlg;
 /// </summary>
 internal sealed class ZlgDeviceLease : IDisposable
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static readonly Dictionary<(uint Type, int Index), ZlgDeviceLease> Leases = [];
 
     private readonly (uint Type, int Index) _key;

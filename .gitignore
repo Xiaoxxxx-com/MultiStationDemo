@@ -1,12 +1,17 @@
 bin/
 obj/
 .vs/
+.vscode/
 *.user
 *.suo
 Config/
 logs/
+Log/
 *.log
 publish/
 Flash/
 .trae/
 /Flash.zip
+SWConfig/security/
+SWConfig/test-stats.json
+SWConfig/selected-model.txt

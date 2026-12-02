@@ -99,7 +99,8 @@ public partial class FlashModelView : UserControl, IModelView
         _elapsedTimer.Tick += (_, _) => RefreshElapsed();
         _elapsedTimer.Start();
 
-        if (_isExternalSequence)        {
+        if (_isExternalSequence)
+        {
             ApplyBasicInfo(BasicUnitInfo.Initial(DateTime.Now, _recipe, SessionContext.DisplayName));
             RefreshBasicInfoState();
         }
@@ -107,10 +108,9 @@ public partial class FlashModelView : UserControl, IModelView
 
     /// <summary>可选配方：带烧录序列的 ECU 烧录机种。</summary>
     private static List<ModelProfile> LoadRecipes() =>
-        new ModelProfileStore().Load()
+        [.. new ModelProfileStore().Load()
             .Where(profile => profile.Kind == ModelKind.Flash
-                && !string.IsNullOrWhiteSpace(profile.FlashSequencePath))
-            .ToList();
+                && !string.IsNullOrWhiteSpace(profile.FlashSequencePath))];
 
     /// <summary>按配方重建序列、执行器与测试控制器；首次加载与切换配方共用。</summary>
     private SingleStationTestController LoadRecipe(ModelProfile recipe)
@@ -395,6 +395,15 @@ public partial class FlashModelView : UserControl, IModelView
         TxtInfoShellCode.Text = EmptyOrValue(shellCode);
     }
 
+    /// <summary>报文日志头部记录程序版本与本次实际生效的诊断参数，便于确认现场跑的是哪个包。</summary>
+    private void MarkRawSessionHeader() =>
+        RawFrameLogger.Mark(Loc.F(
+            "程序版本={0} 机种={1} 重试={2} 次 间隔={3}ms",
+            typeof(FlashModelView).Assembly.GetName().Version?.ToString() ?? "-",
+            _model.Name,
+            _udsExecutor?.DefaultRetryCount ?? 0,
+            _udsExecutor?.RequestIntervalMs ?? 0));
+
     /// <summary>整场测试（含 HAL 最后一轮）结束后清空 SN / 托盘码 / 壳体码，等待下一件重新扫码。</summary>
     private void ClearUnitInputsWhenFinished()
     {
@@ -573,10 +582,12 @@ public partial class FlashModelView : UserControl, IModelView
     /// <summary>
     /// 壳体码校验：非空但不匹配任何壳体码规则时报警并清空；
     /// 扫码过程中只在回车/失焦时校验，避免半截码误报。
+    /// 「机种切换」窗口关闭启动前壳体码防错后，不再做规则校验（壳体码仅记录）。
     /// </summary>
     private bool ValidateShellCode(bool showDialog)
     {
-        if (PnlInfoShellCode.Visibility != Visibility.Visible)
+        if (PnlInfoShellCode.Visibility != Visibility.Visible
+            || !TestRunOptions.Load().ShellCodePokaYoke)
         {
             return true;
         }
@@ -787,10 +798,11 @@ public partial class FlashModelView : UserControl, IModelView
         var latest = new ModelProfileStore().Load()
             .FirstOrDefault(profile => profile.Name == _recipe);
         var halTotal = latest?.HalTestEnabled == true ? Math.Max(1, latest.HalTestCount) : 1;
+        // 机种配置里的“诊断重试次数 / 诊断间隔”可能刚保存，按最新值生效
         if (_udsExecutor is not null)
         {
-            // 机种配置里的“诊断重试次数”可能刚保存，按最新值生效
             _udsExecutor.DefaultRetryCount = Math.Max(0, latest?.UdsRetryCount ?? _model.UdsRetryCount);
+            _udsExecutor.RequestIntervalMs = Math.Max(0, latest?.UdsRequestIntervalMs ?? _model.UdsRequestIntervalMs);
         }
         if (!TryPrepareRun() || !await EnsureSlaveSimulationAsync())
         {
@@ -1028,6 +1040,7 @@ public partial class FlashModelView : UserControl, IModelView
         if (!_requiresSupplierSerial)
         {
             RawFrameLogger.BeginUnit(_model.Name, TxtInfoShellCode.Text);
+            MarkRawSessionHeader();
             return true;
         }
 
@@ -1036,6 +1049,7 @@ public partial class FlashModelView : UserControl, IModelView
             _udsExecutor!.SetSupplierSerialAscii(TxtInfoSn.Text);
             // CAN 报文按「型号 + 壳体码」单独成文件，结果出来后追加判定
             RawFrameLogger.BeginUnit(_model.Name, TxtInfoShellCode.Text);
+            MarkRawSessionHeader();
             return true;
         }
         catch (FormatException ex)
@@ -1321,7 +1335,7 @@ public partial class FlashModelView : UserControl, IModelView
                 _controller.Verdict,
                 _controller.PassCount,
                 _controller.NgCount,
-                _controller.Steps
+                [.. _controller.Steps
                     .Select(step => new FlashReportStep(
                         step.Number,
                         step.Code,
@@ -1330,8 +1344,7 @@ public partial class FlashModelView : UserControl, IModelView
                         step.Measured,
                         step.Duration,
                         step.Time,
-                        step.Remark))
-                    .ToList());
+                        step.Remark))]);
             var pattern = _reportFileName;
             if (_halTotal > 1)
             {

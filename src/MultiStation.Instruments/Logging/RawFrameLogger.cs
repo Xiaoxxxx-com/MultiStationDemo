@@ -11,7 +11,7 @@ namespace MultiStation.Instruments.Logging;
 /// </summary>
 public static class RawFrameLogger
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static string? _directory;
     private static StreamWriter? _writer;
     private static string? _fileKey;

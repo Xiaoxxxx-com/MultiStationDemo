@@ -169,10 +169,10 @@
                                  ToolTip="{DynamicResource Loc4095E1D3A3}" />
 
                         <TextBlock Grid.Row="2" Text="{DynamicResource Loc454BE316DB}" VerticalAlignment="Center"
-                                   Margin="0,0,8,10" ToolTip="{DynamicResource LocE1EBA1D7A1}" />
+                                   Margin="0,0,8,10" ToolTip="{DynamicResource Loc2E605CF5B1}" />
                         <TextBox x:Name="TxtRuleLength" Grid.Row="2" Grid.Column="1" Height="30" Padding="6,4"
                                  VerticalContentAlignment="Center" Margin="0,0,0,10"
-                                 ToolTip="{DynamicResource LocE1EBA1D7A1}" />
+                                 ToolTip="{DynamicResource Loc2E605CF5B1}" />
 
                         <Grid Grid.Row="3" Grid.ColumnSpan="2" Margin="0,2,0,4">
                             <Grid.ColumnDefinitions>
