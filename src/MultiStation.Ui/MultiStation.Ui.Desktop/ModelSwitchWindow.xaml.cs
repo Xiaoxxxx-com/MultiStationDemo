@@ -25,7 +25,8 @@ public partial class ModelSwitchWindow : Window
     {
         InitializeComponent();
         _store = store;
-        _models = [.. store.Load().Where(model => !model.RecipeOnly)];
+        // 配方（NP12/NP13）也列出来，便于直接维护诊断参数；但不能作为机种切换
+        _models = [.. store.Load()];
 
         var index = current is null ? 0 : _models.FindIndex(m => m.Name == current.Name);
         RefreshList(index < 0 ? null : _models[index].Name);
@@ -68,10 +69,27 @@ public partial class ModelSwitchWindow : Window
 
         var model = _models[index];
         var isFlash = model.Kind == ModelKind.Flash;
+        var isRecipe = model.RecipeOnly;
+        // 配方容器机种（NP系列控制器程序烧录 / ECU 烧录）本身没有烧录序列，诊断参数由配方决定
+        var isContainer = isFlash && !isRecipe && string.IsNullOrWhiteSpace(model.FlashSequencePath);
         _loading = true;
-        TxtKind.Text = isFlash ? Loc.T("ECU 烧录机种") : Loc.T("通用测试机种");
-        TxtKindHint.Visibility = isFlash ? Visibility.Collapsed : Visibility.Visible;
+        TxtKind.Text = isRecipe
+            ? Loc.T("烧录配方")
+            : isFlash ? Loc.T("ECU 烧录机种") : Loc.T("通用测试机种");
+        TxtKindHint.Text = isRecipe
+            ? Loc.T("配方由主界面「配方」下拉或壳体码自动切换；这里修改的诊断参数在下次开始测试时生效。")
+            : isContainer
+                ? Loc.T("该机种是配方容器，不直接执行烧录；诊断间隔/重试、报告目录请在 NP12、NP13 配方中设置。")
+                : Loc.T("通用测试机种使用测试线主界面，不参与 ECU 烧录；烧录参数请切换到「ECU 烧录」机种维护。");
+        TxtKindHint.Visibility = isRecipe || isContainer || !isFlash ? Visibility.Visible : Visibility.Collapsed;
         FlashParamGrid.Visibility = isFlash ? Visibility.Visible : Visibility.Collapsed;
+        BtnApplyModel.IsEnabled = !isRecipe;
+        BtnDeleteModel.IsEnabled = !isRecipe;
+        TxtUdsInterval.IsEnabled = !isContainer;
+        TxtUdsRetry.IsEnabled = !isContainer;
+        TxtReportDirectory.IsEnabled = !isContainer;
+        TxtReportFileName.IsEnabled = !isContainer;
+        BtnBrowseReport.IsEnabled = !isContainer;
         TxtName.IsEnabled = !isFlash;
         TxtName.Text = model.Name;
         TxtDeviceIndex.Text = model.CanDeviceIndex.ToString(CultureInfo.InvariantCulture);
@@ -96,7 +114,9 @@ public partial class ModelSwitchWindow : Window
     private void RefreshList(string? selectName)
     {
         _loading = true;
-        var names = _models.Select(m => m.Name).ToList();
+        var names = _models
+            .Select(m => m.RecipeOnly ? Loc.F("{0}（配方）", m.Name) : m.Name)
+            .ToList();
         ModelList.ItemsSource = names;
         var index = selectName is null ? 0 : _models.FindIndex(m => m.Name == selectName);
         ModelList.SelectedIndex = index >= 0 && index < names.Count ? index : 0;
@@ -170,6 +190,8 @@ public partial class ModelSwitchWindow : Window
         {
             Kind = existing.Kind,
             Name = name,
+            // 配方标记必须保留，否则保存配方参数后配方会变成可切换机种
+            RecipeOnly = existing.RecipeOnly,
             FirmwarePath = existing.FirmwarePath,
             CanDeviceIndex = deviceIndex,
             CanDeviceModel = CmbDeviceModel.SelectedIndex == 1 ? "200U" : "400U",
@@ -322,7 +344,9 @@ public partial class ModelSwitchWindow : Window
     private void OnAddModel(object sender, RoutedEventArgs e)
     {
         var model = new ModelProfile { Name = Loc.F("新机种{0}", _models.Count + 1) };
-        _models.Add(model);
+        // 配方固定排在列表末尾，新建机种插到配方之前
+        var insertAt = _models.FindIndex(m => m.RecipeOnly);
+        _models.Insert(insertAt < 0 ? _models.Count : insertAt, model);
         _store.Save(_models);
         RefreshList(model.Name);
         TxtName.Focus();
@@ -338,6 +362,13 @@ public partial class ModelSwitchWindow : Window
         }
 
         var selected = _models[index];
+        if (selected.RecipeOnly)
+        {
+            TxtError.Foreground = System.Windows.Media.Brushes.Firebrick;
+            TxtError.Text = Loc.T("烧录配方由脚本约定，不可删除");
+            return;
+        }
+
         if (selected.Kind == ModelKind.Flash)
         {
             TxtError.Foreground = System.Windows.Media.Brushes.Firebrick;
@@ -361,6 +392,14 @@ public partial class ModelSwitchWindow : Window
 
     private void OnApply(object sender, RoutedEventArgs e)
     {
+        var index = ModelList.SelectedIndex;
+        if (index >= 0 && index < _models.Count && _models[index].RecipeOnly)
+        {
+            TxtError.Foreground = System.Windows.Media.Brushes.Firebrick;
+            TxtError.Text = Loc.T("配方不能作为机种切换，请在主界面「配方」下拉中选择");
+            return;
+        }
+
         if (!SaveCurrent(showMessage: false))
         {
             return;

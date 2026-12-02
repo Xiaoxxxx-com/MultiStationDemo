@@ -184,7 +184,7 @@ public static class BatRunner
     }
 
     /// <summary>相对路径从程序目录逐级向上查找，便于开发期引用仓库根目录下的 Script。</summary>
-    private static string? ResolvePath(string file)
+    public static string? ResolvePath(string file)
     {
         if (Path.IsPathRooted(file))
         {

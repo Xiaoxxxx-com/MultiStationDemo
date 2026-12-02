@@ -530,6 +530,9 @@ public sealed class ModelProfileStore
                 : name.Equals("NP13", StringComparison.OrdinalIgnoreCase) ? 24 : 0,
             PowerCurrentLimit = 3,
             BatSuccessExitCodes = "0,2",
+            // 诊断稳定性默认值：超时/否定响应重发 5 次，相邻请求间隔 80ms
+            UdsRetryCount = 5,
+            UdsRequestIntervalMs = 80,
             ReportDirectory = "Report",
             ReportFileNamePattern = "{Model}_{ShellCode}_{Verdict}.csv",
             Remark = $"{name}：AutoLoader 基础刷写后执行主 ECU/CCU 真实 UDS 序列",

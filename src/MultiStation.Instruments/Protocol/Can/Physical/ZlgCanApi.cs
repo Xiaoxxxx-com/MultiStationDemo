@@ -71,6 +71,7 @@ public sealed class ZlgCanApi : IDisposable
         Transmit = Load<TransmitFn>("ZCAN_Transmit");
         Receive = Load<ReceiveFn>("ZCAN_Receive");
         SetValue = Load<SetValueFn>("ZCAN_SetValue");
+        ClearBuffer = TryLoad<ClearBufferFn>("ZCAN_ClearBuffer");
     }
 
     public OpenDeviceFn OpenDevice { get; }
@@ -94,6 +95,23 @@ public sealed class ZlgCanApi : IDisposable
     public ReceiveFn Receive { get; }
 
     public SetValueFn SetValue { get; }
+
+    /// <summary>清空通道接收缓冲；老版本 zlgcan.dll 没有该导出时为 null。</summary>
+    public ClearBufferFn? ClearBuffer { get; }
+
+    /// <summary>可选导出：缺失时返回 null，不影响其它功能。</summary>
+    private T? TryLoad<T>(string exportName) where T : Delegate
+    {
+        try
+        {
+            var address = NativeLibrary.GetExport(_module, exportName);
+            return Marshal.GetDelegateForFunctionPointer<T>(address);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>加载 zlgcan.dll：优先显式路径，其次环境变量 ZLGCAN_DLL、程序目录、系统目录与 ZCANPRO 安装目录。</summary>
     public static ZlgCanApi Load(string? explicitPath = null)
@@ -152,6 +170,9 @@ public sealed class ZlgCanApi : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate uint ResetCanFn(uint channelHandle);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    public delegate uint ClearBufferFn(uint channelHandle);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     public delegate uint TransmitFdFn(uint channelHandle, ref ZlgTransmitFdData data, uint length);

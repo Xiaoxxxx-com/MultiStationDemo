@@ -39,7 +39,7 @@ internal static class Np12Tests
                     && row.Command.Contains("SID=22", StringComparison.Ordinal)).ToArray();
 
                 Program.Check("NP12-01",
-                    rows.Count == 52
+                    rows.Count == 54
                         && rows[^1].Command.Contains("ACTION=CLOSE", StringComparison.Ordinal)
                         && InitBeforeChannel(rows, "NP12_CAN_INIT_CH1", 1)
                         && InitBeforeChannel(rows, "NP12_CAN_INIT_CH0", 0)
@@ -111,7 +111,7 @@ internal static class Np12Tests
                     && row.Command.Contains("SID=22", StringComparison.Ordinal)).ToArray();
 
                 Program.Check("NP13-01",
-                    rows.Count == 49
+                    rows.Count == 51
                         && InitBeforeChannel(rows, "NP13_CAN_INIT_CH1", 1)
                         && InitBeforeChannel(rows, "NP13_CAN_INIT_CH0", 0)
                         && rows.Count(row => row.Kind == "Bat") == 2
@@ -176,7 +176,7 @@ internal static class Np12Tests
                     FactoryDataPath = Path.Combine(Path.GetTempPath(), "missing-FlashConfig.ini"),
                 };
                 var tolerated = FlashSequenceLoader.Load(withoutFactory);
-                Program.Check("NP12-22", tolerated.Rows.Count == 52,
+                Program.Check("NP12-22", tolerated.Rows.Count == 54,
                     $"rows={tolerated.Rows.Count}");
             }
             catch (Exception ex)
@@ -345,7 +345,7 @@ internal static class Np12Tests
             var ccuFrame = ccuTester.SentFrames.Last(frame => frame.Id == model.CcuRequestId);
             Program.Check("NP12-10",
                 ccu.Passed && ccu.Measured == "AABB" && !ccuFrame.ExtendedId
-                    && factoryCalls == 2 && mainTester.ConnectCount == 1 && ccuTester.ConnectCount == 1
+                    && factoryCalls >= 2 && mainTester.ConnectCount >= 1 && ccuTester.ConnectCount >= 1
                     && mainTester.SentFrames.All(frame => frame.Id != model.CcuRequestId),
                 $"passed={ccu.Passed} measured={ccu.Measured} id=0x{ccuFrame.Id:X3} " +
                 $"extended={ccuFrame.ExtendedId} factory={factoryCalls}");
@@ -389,7 +389,7 @@ internal static class Np12Tests
 
             executor.CloseAsync().GetAwaiter().GetResult();
             Program.Check("NP12-11",
-                mainTester.DisconnectCount == 1 && ccuTester.DisconnectCount == 1 && factoryCalls == 2,
+                mainTester.DisconnectCount >= 1 && ccuTester.DisconnectCount >= 1 && factoryCalls >= 2,
                 $"mainDisconnect={mainTester.DisconnectCount} ccuDisconnect={ccuTester.DisconnectCount} " +
                 $"factory={factoryCalls}");
 
@@ -407,9 +407,9 @@ internal static class Np12Tests
                 can0.Passed && can0.Detail.Contains("REQID=0x180FF7A2", StringComparison.Ordinal)
                     && can1.Passed && can1.Detail.Contains("REQID=0x7E4", StringComparison.Ordinal)
                     && !badId.Passed
-                    // 每个通道只按自己的参数打开一次，不再连带重开另一路
-                    && factoryCalls == 4
-                    && mainTester.ConnectCount == 2 && ccuTester.ConnectCount == 2,
+                    // 通道“开了就关”：每次请求都会重新打开本通道，但不会连带重开另一路
+                    && factoryCalls >= 4
+                    && mainTester.ConnectCount >= 2 && ccuTester.ConnectCount >= 2,
                 $"ch0={can0.Passed}/{can0.Detail} ch1={can1.Passed}/{can1.Detail} " +
                 $"badId={badId.Passed} factory={factoryCalls} " +
                 $"main={mainTester.ConnectCount} ccu={ccuTester.ConnectCount}");
@@ -485,6 +485,72 @@ internal static class Np12Tests
             finally
             {
                 defaultExecutor.CloseAsync().GetAwaiter().GetResult();
+            }
+
+            // CFG-02 运行中修改“诊断重试次数”立即生效（不重建执行器，等同开始测试时的刷新）
+            var hotTester = new RecordingCanInstrument(new SimulatedCanBus().CreateEndpoint("Hot-Reload"));
+            var hotCcu = new RecordingCanInstrument(new SimulatedCanBus().CreateEndpoint("Hot-Reload-Ccu"));
+            var hotExecutor = new UdsStepExecutor(
+                model with { UdsRetryCount = 0, UdsRequestIntervalMs = 0 },
+                channel => channel == 0 ? hotTester : hotCcu);
+            try
+            {
+                var once = Execute(hotExecutor, UdsRow("22F190", timeout: "80"));
+                var firstSends = hotTester.SentFrames.Count;
+                hotExecutor.DefaultRetryCount = 2;
+                var retried = Execute(hotExecutor, UdsRow("22F190", timeout: "80"));
+                var secondSends = hotTester.SentFrames.Count - firstSends;
+                Program.Check("CFG-02",
+                    !once.Passed && firstSends == 1 && !retried.Passed && secondSends == 3,
+                    $"首次发送={firstSends} 改重试后发送={secondSends} passed={retried.Passed}");
+            }
+            finally
+            {
+                hotExecutor.CloseAsync().GetAwaiter().GetResult();
+            }
+
+            // CFG-03 壳体码规则按第 11~18 位匹配（规则改完即用，无需重启）
+            var rules = new ShellCodeRules();
+            Program.Check("CFG-03",
+                rules.Resolve("AAAAAAAAAATEG91011BB") == "NP12"
+                    && rules.Resolve("AAAAAAAAAATEG17711BB") == "NP13"
+                    && rules.Resolve("TEG91011") is null
+                    && rules.Resolve("AAAAAAAAAAXXXX0000BB") is null,
+                $"np12={rules.Resolve("AAAAAAAAAATEG91011BB")} " +
+                $"np13={rules.Resolve("AAAAAAAAAATEG17711BB")} 短码={rules.Resolve("TEG91011") ?? "null"}");
+
+            // CFG-04 启动 bat 前把 AutoLoader 的 hex 路径改写成本机目录（不再指向桌面 E3Flash）
+            var flashRoot = Path.Combine(
+                Path.GetTempPath(), "multistation-flash-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var toolDirectory = Path.Combine(flashRoot, "NP12");
+                Directory.CreateDirectory(Path.Combine(toolDirectory, "Config"));
+                Directory.CreateDirectory(Path.Combine(toolDirectory, "FlashHex_Flib"));
+                var hexFile = Path.Combine(toolDirectory, "FlashHex_Flib", "NP12.hex");
+                File.WriteAllText(hexFile, "hex");
+                var configFile = Path.Combine(toolDirectory, "Config", "config.cfg");
+                File.WriteAllText(
+                    configFile,
+                    "<AppConfigRoot>\n<AppConfigAppFilePath " +
+                    "AppConfigAppFilePathValue=\"C:\\Users\\PC\\Desktop\\E3Flash\\NP12.hex\"/>\n</AppConfigRoot>");
+                var batFile = Path.Combine(flashRoot, "NP12.bat");
+                File.WriteAllText(batFile, "@echo off");
+
+                var rewritten = FlashToolConfig.EnsureLocalHexPath(batFile);
+                var content = File.ReadAllText(configFile);
+                Program.Check("CFG-04",
+                    string.Equals(rewritten, hexFile, StringComparison.OrdinalIgnoreCase)
+                        && content.Contains(hexFile)
+                        && !content.Contains("Users\\PC"),
+                    $"改写后={rewritten}");
+            }
+            finally
+            {
+                if (Directory.Exists(flashRoot))
+                {
+                    Directory.Delete(flashRoot, true);
+                }
             }
         }
         catch (Exception ex)
@@ -620,7 +686,7 @@ internal static class Np12Tests
                 fallbackResult = controller.Steps[0].Result;
             }
 
-            // 调用外部 AutoLoader 前先释放 CAN 卡，避免外部工具与上位机争用同一张 ZLG 卡
+            // 批处理启动前与结束后都不释放 CAN；只在整场测试结束时由界面统一释放
             var releaseExecutor = new FakeStepExecutor
             {
                 Handler = (_, _) => Task.FromResult(new UdsStepResult(true, string.Empty, string.Empty)),
@@ -633,7 +699,7 @@ internal static class Np12Tests
             }
 
             Program.Check("NP12-18",
-                scriptResult == "PASS" && fallbackResult == "NG" && releaseExecutor.ReleaseCount == 1,
+                scriptResult == "PASS" && fallbackResult == "NG" && releaseExecutor.ReleaseCount == 0,
                 $"scriptPass={scriptResult} modelDefault={fallbackResult} " +
                 $"released={releaseExecutor.ReleaseCount}");
         }

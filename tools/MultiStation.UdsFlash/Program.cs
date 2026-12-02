@@ -1,6 +1,7 @@
 using System.Globalization;
 using MultiStation.Instruments;
 using MultiStation.Instruments.Drivers.Zlg;
+using MultiStation.Instruments.Protocol.Can.Physical;
 using MultiStation.Instruments.Protocol.Uds.Algorithm;
 using MultiStation.Instruments.Protocol.Uds.Physical;
 using MultiStation.Instruments.Simulation;
@@ -19,6 +20,12 @@ internal static class Program
         {
             PrintUsage();
             return args.Length == 0 ? 1 : 0;
+        }
+
+        if (args.Contains("--check-can", StringComparer.OrdinalIgnoreCase))
+        {
+            using var checkTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            return await CheckCanAsync(checkTimeout.Token).ConfigureAwait(false);
         }
 
         var options = FlashOptions.Parse(args);
@@ -48,8 +55,52 @@ internal static class Program
         }
     }
 
-    private static async Task<UdsFlashResult> RunSimulatedAsync(FlashOptions options, CancellationToken cancellationToken)
+    /// <summary>真实 CAN 卡通道生命周期验证：按 NP12 脚本方式打开/关闭 CH1、CH0，并确认设备引用归零。</summary>
+    private static async Task<int> CheckCanAsync(CancellationToken cancellationToken)
     {
+        Console.WriteLine("模式：真实 CAN 卡通道开关验证（无需接 ECU）");
+        const uint abit = 500_000;
+        const uint dbit = 2_000_000;
+        var cases = new[]
+        {
+            (Channel: 1, Mode: ZlgCanMode.Classic, Name: "CH1 主 ECU 通道（classic 500k）"),
+            (Channel: 0, Mode: ZlgCanMode.CanFd, Name: "CH0 CCU 通道（FD 500k/2M）"),
+        };
+
+        var failures = 0;
+        foreach (var item in cases)
+        {
+            var descriptor = new InstrumentDescriptor(
+                item.Name, item.Name, InstrumentKind.CanBus, $"0:{item.Channel}:{item.Mode}", Simulated: false);
+            using var bus = new ZlgCanFd400UInstrument(
+                descriptor, 0, item.Channel, item.Mode, abit, dbit,
+                ZlgCanApi.DeviceTypeUsbCanFd400U, terminalResistor: true);
+            try
+            {
+                await bus.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                Console.WriteLine($"PASS 打开 {item.Name} 状态={bus.State}");
+                await bus.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+                Console.WriteLine($"PASS 关闭 {item.Name} 状态={bus.State}");
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                Console.WriteLine($"FAIL {item.Name}：{ex.GetType().Name} {ex.Message}");
+            }
+        }
+
+        var references = ZlgDeviceSession.ReferenceCount("400U", 0);
+        Console.WriteLine($"设备剩余引用={references}");
+        if (references != 0)
+        {
+            failures++;
+        }
+
+        Console.WriteLine(failures == 0 ? "===== 通道开关验证通过 =====" : $"===== 通道开关验证失败 {failures} 项 =====");
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static async Task<UdsFlashResult> RunSimulatedAsync(FlashOptions options, CancellationToken cancellationToken)    {
         Console.WriteLine("模式：模拟总线（SimulatedCanBus + SimulatedUdsEcu）");
         var bus = new SimulatedCanBus();
         var tester = bus.CreateEndpoint("Tester");

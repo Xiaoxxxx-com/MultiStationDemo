@@ -44,6 +44,7 @@ public partial class FlashModelView : UserControl, IModelView
     private bool _useShellCode = true;
     private bool _loadingRecipe;
     private Task? _shellCodeSwitchTask;
+    private Task _releaseTask = Task.CompletedTask;
     private bool _clearingShellCode;
     private bool _shellCodeBlocked;
     private DateTime _shellCodeAlarmAt;
@@ -146,6 +147,7 @@ public partial class FlashModelView : UserControl, IModelView
         }
 
         _udsExecutor = executor;
+        _releaseTask = Task.CompletedTask;
         TxtModelInfo.Text = BuildModelInfo();
         _sequenceRows = sequence.Rows;
         _requiresSupplierSerial = sequence.RequiresSupplierSerial;
@@ -496,6 +498,7 @@ public partial class FlashModelView : UserControl, IModelView
         }
 
         await SwitchRecipeByShellCodeAsync();
+        await TryAutoStartAsync();
     }
 
     /// <summary>扫描枪逐字符输入时，壳体码达到完整长度即自动切换配方。</summary>
@@ -537,6 +540,26 @@ public partial class FlashModelView : UserControl, IModelView
         }
 
         await SwitchRecipeByShellCodeAsync();
+        await TryAutoStartAsync();
+    }
+
+    /// <summary>SN 与壳体码都已录入后自动开始测试；运行中、单步模式或防错拦截时不触发。</summary>
+    private async Task TryAutoStartAsync()
+    {
+        if (_closing
+            || _controller.IsRunning
+            || _controller.IsCleaningUp
+            || _controller.IsStepMode
+            || _shellCodeBlocked
+            || _configurationError is not null
+            || !HasScannedSn()
+            || string.IsNullOrWhiteSpace(TxtInfoShellCode.Text))
+        {
+            return;
+        }
+
+        _controller.Logs.Add(Loc.F("[{0:HH:mm:ss}] SN 与壳体码已就绪，自动开始测试", DateTime.Now));
+        await StartRunAsync();
     }
 
     /// <summary>互锁：SN 为空时扫描壳体码属于顺序错误，清空壳体码并报警。</summary>
@@ -782,7 +805,10 @@ public partial class FlashModelView : UserControl, IModelView
         TxtInfoCarrier.Text = info.CarrierId;
     }
 
-    private async void OnStart(object sender, RoutedEventArgs e)
+    private async void OnStart(object sender, RoutedEventArgs e) => await StartRunAsync();
+
+    /// <summary>开始测试：按钮点击与「两码扫完自动启动」共用同一条流程。</summary>
+    private async Task StartRunAsync()
     {
         if (!RequirePermission(PermissionKind.Operate))
         {
@@ -795,15 +821,21 @@ public partial class FlashModelView : UserControl, IModelView
             await _shellCodeSwitchTask;
         }
         // HAL 开关可能在机种切换窗口刚保存，这里按最新配置读取，无需重启
-        var latest = new ModelProfileStore().Load()
-            .FirstOrDefault(profile => profile.Name == _recipe);
+        var latest = RefreshDiagnosticSettings();
+        ApplyReportSettings(latest);
+        _controller.Logs.Add(Loc.F(
+            "[{0:HH:mm:ss}] 诊断参数：重试 {1} 次，间隔 {2}ms（配方 {3}）",
+            DateTime.Now,
+            _udsExecutor?.DefaultRetryCount ?? 0,
+            _udsExecutor?.RequestIntervalMs ?? 0,
+            _recipe));
+        _controller.Logs.Add(Loc.F(
+            "[{0:HH:mm:ss}] 报告目录：{1}",
+            DateTime.Now,
+            AppPathResolver.ResolveDirectory(_reportDirectory)));
+        // 不主动释放 CAN，只等上一台结束时的释放动作完成，避免与本次抢同一张卡
+        await _releaseTask;
         var halTotal = latest?.HalTestEnabled == true ? Math.Max(1, latest.HalTestCount) : 1;
-        // 机种配置里的“诊断重试次数 / 诊断间隔”可能刚保存，按最新值生效
-        if (_udsExecutor is not null)
-        {
-            _udsExecutor.DefaultRetryCount = Math.Max(0, latest?.UdsRetryCount ?? _model.UdsRetryCount);
-            _udsExecutor.RequestIntervalMs = Math.Max(0, latest?.UdsRequestIntervalMs ?? _model.UdsRequestIntervalMs);
-        }
         if (!TryPrepareRun() || !await EnsureSlaveSimulationAsync())
         {
             return;
@@ -821,6 +853,36 @@ public partial class FlashModelView : UserControl, IModelView
 
         StartNewUnitInfo();
         _controller.Start();
+    }
+
+    /// <summary>测试结束后释放 CAN 卡（关闭通道、释放设备），不阻塞界面。</summary>
+    private Task ReleaseCanAfterRunAsync() =>
+        _udsExecutor is null ? Task.CompletedTask : Task.Run(() => _udsExecutor.ReleaseCanAsync());
+
+    /// <summary>按磁盘最新配方刷新报告目录与文件名，开始测试/单步时生效。</summary>
+    private void ApplyReportSettings(ModelProfile? latest)
+    {
+        if (latest is null)
+        {
+            return;
+        }
+
+        _reportDirectory = latest.ReportDirectory;
+        _reportFileName = latest.ReportFileNamePattern;
+    }
+
+    /// <summary>按磁盘最新机种配置刷新诊断重试次数与请求间隔，并返回该机种配置。</summary>
+    private ModelProfile? RefreshDiagnosticSettings()
+    {
+        var latest = new ModelProfileStore().Load()
+            .FirstOrDefault(profile => profile.Name == _recipe);
+        if (_udsExecutor is not null)
+        {
+            _udsExecutor.DefaultRetryCount = Math.Max(0, latest?.UdsRetryCount ?? _model.UdsRetryCount);
+            _udsExecutor.RequestIntervalMs = Math.Max(0, latest?.UdsRequestIntervalMs ?? _model.UdsRequestIntervalMs);
+        }
+
+        return latest;
     }
 
     private void OnPause(object sender, RoutedEventArgs e)
@@ -867,6 +929,8 @@ public partial class FlashModelView : UserControl, IModelView
             {
                 await _shellCodeSwitchTask;
             }
+            // 单步启动同样按最新机种配置刷新诊断重试次数与间隔
+            ApplyReportSettings(RefreshDiagnosticSettings());
             if (!TryPrepareRun() || !await EnsureSlaveSimulationAsync())
             {
                 return;
@@ -1272,6 +1336,8 @@ public partial class FlashModelView : UserControl, IModelView
             WriteReport();
             StartNextHalRoundIfNeeded();
             ClearUnitInputsWhenFinished();
+            // 测试结束（含异常停止/NG 终止）释放 CAN 卡，下次测试用到时按需重新打开
+            _releaseTask = ReleaseCanAfterRunAsync();
         }
 
         _wasRunning = _controller.IsRunning;

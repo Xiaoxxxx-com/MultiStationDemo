@@ -141,7 +141,7 @@
             <Setter Property="ToolTip" Value="{DynamicResource LocDFEC9BD148}" />
         </Style>
 
-        <!-- 基础信息输入框：白色底细边框，可直接编辑 -->
+        <!-- 基础信息输入框：白色底细边框，可直接编辑；固定两行高度并自动换行，避免长码显示不全 -->
         <Style x:Key="InfoInput" TargetType="TextBox">
             <Setter Property="Background" Value="#FFFFFF" />
             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -150,6 +150,10 @@
             <Setter Property="Padding" Value="4,1" />
             <Setter Property="CaretBrush" Value="#2563EB" />
             <Setter Property="FontSize" Value="13" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="AcceptsReturn" Value="False" />
+            <Setter Property="MinLines" Value="2" />
+            <Setter Property="MaxLines" Value="2" />
         </Style>
 
         <Style x:Key="LogItemStyle" TargetType="ListBoxItem">

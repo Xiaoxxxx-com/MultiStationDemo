@@ -42,10 +42,10 @@ public sealed class SimulatedCanBus
 }
 
 /// <summary>挂在 <see cref="SimulatedCanBus"/> 上的单个模拟节点。</summary>
-public sealed class SimulatedCanEndpoint : ICanInstrument
+public sealed class SimulatedCanEndpoint : ICanInstrument, ICanBufferFlush
 {
     private readonly SimulatedCanBus _bus;
-    private readonly Channel<CanFrame> _frames =
+    private Channel<CanFrame> _frames =
         Channel.CreateUnbounded<CanFrame>(new UnboundedChannelOptions { SingleReader = true });
 
     internal SimulatedCanEndpoint(SimulatedCanBus bus, string name)
@@ -64,6 +64,12 @@ public sealed class SimulatedCanEndpoint : ICanInstrument
 
     public Task ConnectAsync(CancellationToken cancellationToken = default)
     {
+        // 真实设备关闭通道后可以重新打开，这里同步支持重连（通道断开即重建接收队列）
+        if (_frames.Reader.Completion.IsCompleted)
+        {
+            _frames = Channel.CreateUnbounded<CanFrame>(new UnboundedChannelOptions { SingleReader = true });
+        }
+
         SetState(InstrumentState.Connected);
         return Task.CompletedTask;
     }
@@ -102,6 +108,14 @@ public sealed class SimulatedCanEndpoint : ICanInstrument
     }
 
     internal void Deliver(CanFrame frame) => _frames.Writer.TryWrite(frame);
+
+    /// <summary>清空接收队列，模拟真实驱动的接收缓冲清理。</summary>
+    public void ClearReceiveBuffer()
+    {
+        while (_frames.Reader.TryRead(out _))
+        {
+        }
+    }
 
     private void SetState(InstrumentState state)
     {

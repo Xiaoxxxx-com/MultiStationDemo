@@ -414,9 +414,11 @@ public static class FlashSequenceLoader
             normalized.Insert(Math.Max(insertAt, 0), CreateCanOpenCardRow(model));
         }
 
+        // 只有「关闭整张卡」（不带 CHANNEL）才算生命周期收尾；脚本里的按通道关闭不算
         var alreadyCloses = normalized.Any(row =>
             row.Command.StartsWith("COM=CAN", StringComparison.OrdinalIgnoreCase)
-            && row.Command.Contains("ACTION=CLOSE", StringComparison.OrdinalIgnoreCase));
+            && row.Command.Contains("ACTION=CLOSE", StringComparison.OrdinalIgnoreCase)
+            && !row.Command.Contains("CHANNEL=", StringComparison.OrdinalIgnoreCase));
         if (!alreadyCloses)
         {
             normalized.Add(CreateCanCloseRow(model));
@@ -433,7 +435,8 @@ public static class FlashSequenceLoader
             return row;
         }
 
-        var name = row.Command.Contains("ACTION=CLOSE", StringComparison.OrdinalIgnoreCase) ? "CAN 卡关闭"
+        var name = row.Command.Contains("ACTION=CLOSE", StringComparison.OrdinalIgnoreCase)
+            ? row.Command.Contains("CHANNEL=", StringComparison.OrdinalIgnoreCase) ? "通道关闭" : "CAN 卡关闭"
             : row.Command.Contains("ACTION=OPENDEVICE", StringComparison.OrdinalIgnoreCase) ? "CAN 卡开启"
             : "通道初始化";
         return row.Project == name ? row : row with { Project = name };

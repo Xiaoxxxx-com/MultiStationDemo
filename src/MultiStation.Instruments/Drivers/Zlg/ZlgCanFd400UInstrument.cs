@@ -27,7 +27,7 @@ public sealed class ZlgCanFd400UInstrument(
     uint abitBaudRate = ZlgCanFd400UInstrument.DefaultAbitBaudRate,
     uint dbitBaudRate = ZlgCanFd400UInstrument.DefaultDbitBaudRate,
     uint deviceType = ZlgCanApi.DeviceTypeUsbCanFd400U,
-    bool terminalResistor = false) : ICanInstrument, IDisposable
+    bool terminalResistor = false) : ICanInstrument, ICanBufferFlush, IDisposable
 {
     public const uint DefaultAbitBaudRate = 500_000;
 
@@ -226,6 +226,23 @@ public sealed class ZlgCanFd400UInstrument(
         await foreach (var frame in _frames.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             yield return frame;
+        }
+    }
+
+    /// <summary>清空驱动侧接收缓冲与本机缓存队列，丢掉上一条请求的残留报文。</summary>
+    public void ClearReceiveBuffer()
+    {
+        try
+        {
+            _api?.ClearBuffer?.Invoke(_channelHandle);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException)
+        {
+            // 通道已关闭或驱动不支持该导出时忽略，仍清空本地队列
+        }
+
+        while (_frames.Reader.TryRead(out _))
+        {
         }
     }
 

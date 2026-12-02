@@ -165,7 +165,7 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
                 {
                     await CloseIdleChannelAsync(channel).ConfigureAwait(false);
                     await EnsureChannelAsync(channel, timeout.Token).ConfigureAwait(false);
-                    await DrainPendingFramesAsync(channel).ConfigureAwait(false);
+                    ClearReceiveBuffer(channel);
                     await WaitRequestIntervalAsync(timeout.Token).ConfigureAwait(false);
                     var client = channel == MainChannelIndex ? _mainClient! : _ccuClient!;
                     try
@@ -189,6 +189,13 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
                 {
                     RawFrameLogger.Mark(
                         $"UDS 请求超时，第 {attempt + 2}/{retries + 1} 次尝试 PDU={Convert.ToHexString(pdu)}");
+                }
+                catch (IOException ex) when (attempt < retries)
+                {
+                    // 发送失败（总线无应答、BusOff、句柄失效）同样重发：重开通道后多数可自愈
+                    RawFrameLogger.Mark(
+                        $"UDS 发送失败（{ex.Message}），第 {attempt + 2}/{retries + 1} 次尝试 PDU={Convert.ToHexString(pdu)}");
+                    await DisconnectChannelAsync(channel).ConfigureAwait(false);
                 }
             }
 
@@ -229,25 +236,11 @@ public sealed class UdsStepExecutor : IUdsStepExecutor
     }
 
     /// <summary>丢弃通道上残留的迟到应答，避免上一步超时后的报文污染当前步骤。</summary>
-    private async Task DrainPendingFramesAsync(int channel)
+    /// <summary>每次诊断请求前清空该通道的接收缓冲（驱动 FIFO + 本机队列），避免残帧干扰本次响应。</summary>
+    private void ClearReceiveBuffer(int channel)
     {
         var bus = channel == MainChannelIndex ? _mainBus : _ccuBus;
-        if (bus is null)
-        {
-            return;
-        }
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
-        try
-        {
-            await foreach (var _ in bus.ReceiveAsync(cts.Token).ConfigureAwait(false))
-            {
-                // 只清空队列，不参与解析
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
+        (bus as ICanBufferFlush)?.ClearReceiveBuffer();
     }
 
     /// <summary>相邻两条诊断请求之间保持最小间隔，避免连续请求把 ECU 压满。</summary>

@@ -102,6 +102,31 @@ internal static class ModelTests
                     && np13.ReportFileNamePattern == np12.ReportFileNamePattern,
                 $"reportDir={np12.ReportDirectory} pattern={np12.ReportFileNamePattern}");
 
+            // CFG-01 运行期改配置能热加载：保存后重新读取（开始测试/单步时按此刷新）必须拿到新值
+            var hotDirectory = Path.Combine(
+                Path.GetTempPath(), "multistation-hot-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                new ModelProfileStore(hotDirectory).Save(
+                    [model with { UdsRetryCount = 5, UdsRequestIntervalMs = 80 }]);
+                var hot = new ModelProfileStore(hotDirectory).Load().First(m => m.Name == model.Name);
+                new ModelProfileStore(hotDirectory).Save(
+                    [hot with { UdsRetryCount = 2, UdsRequestIntervalMs = 40 }]);
+                var again = new ModelProfileStore(hotDirectory).Load().First(m => m.Name == model.Name);
+                Program.Check("CFG-01",
+                    hot.UdsRetryCount == 5 && hot.UdsRequestIntervalMs == 80
+                        && again.UdsRetryCount == 2 && again.UdsRequestIntervalMs == 40,
+                    $"保存后=重试{hot.UdsRetryCount}次/间隔{hot.UdsRequestIntervalMs}ms " +
+                    $"再次改后=重试{again.UdsRetryCount}次/间隔{again.UdsRequestIntervalMs}ms");
+            }
+            finally
+            {
+                if (Directory.Exists(hotDirectory))
+                {
+                    Directory.Delete(hotDirectory, true);
+                }
+            }
+
             // MB-10 首次在新电脑运行：默认脚本路径必须落到实际存在的 Script 文件
             var freshDirectory = Path.Combine(
                 Path.GetTempPath(), "multistation-fresh-" + Guid.NewGuid().ToString("N"));

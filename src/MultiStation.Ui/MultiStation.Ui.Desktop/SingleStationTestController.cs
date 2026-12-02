@@ -380,6 +380,12 @@ public sealed class SingleStationTestController : IDisposable
         MarkStepEntered(0);
         _elapsed.Restart();
         _timer.Start();
+        // 首行若只是标题/分组，立即推进，不等第一个 650ms 节拍（外部烧录时能更快拉起 Bat）
+        if (Steps[0].IsGroup)
+        {
+            Advance();
+        }
+
         Changed?.Invoke();
     }
 
@@ -530,6 +536,15 @@ public sealed class SingleStationTestController : IDisposable
         }
 
         var next = _current + 1;
+        // 标题/分组行只做显示，不执行任何动作，也不占用 650ms 节拍：连续推进到第一个真实步骤
+        while (next < Steps.Count && Steps[next].IsGroup)
+        {
+            _current = next;
+            _stepCommitted = false;
+            MarkStepEntered(next);
+            next++;
+        }
+
         if (next >= Steps.Count)
         {
             FinishSession();
@@ -618,9 +633,10 @@ public sealed class SingleStationTestController : IDisposable
         AddLog($"步骤 {index + 1} 调用批处理 {batFile}{displayArgs}（超时 {timeoutMs} ms，" +
             $"成功退出码 {successCodes ?? "0"}）");
 
-        _ = RunBatAsync(
+        // 释放 CAN 卡与启动外部程序都可能阻塞（驱动卸载 FreeLibrary、cmd 启动），放到后台线程执行，避免界面卡死
+        _ = Task.Run(() => RunBatAsync(
             index, step, session, batFile, batArguments, batWorkDirectory,
-            timeoutMs, successCodes, token);
+            timeoutMs, successCodes, token));
     }
 
     private async Task RunBatAsync(
@@ -638,10 +654,18 @@ public sealed class SingleStationTestController : IDisposable
         BatResult result;
         try
         {
-            await ReleaseCanForExternalToolAsync().ConfigureAwait(false);
+            // AutoLoader 的 config.cfg 写死供应商开发机路径，启动前改写成本机 hex
+            var localHex = FlashToolConfig.EnsureLocalHexPath(file);
+            if (localHex is not null)
+            {
+                LogOnUi($"[{DateTime.Now:HH:mm:ss}] 已把烧录 hex 路径指向本机：{localHex}");
+            }
+
+            LogOnUi($"[{DateTime.Now:HH:mm:ss}] 开始启动批处理 {file}");
             result = await BatRunner.RunAsync(
                     file, arguments, workDirectory, timeoutMs, token, successExitCodes)
                 .ConfigureAwait(false);
+            LogOnUi($"[{DateTime.Now:HH:mm:ss}] 批处理已结束 {file}（总耗时 {stopwatch.ElapsedMilliseconds} ms）");
         }
         catch (Exception ex)
         {
@@ -653,29 +677,8 @@ public sealed class SingleStationTestController : IDisposable
             index, step, session, result, stopwatch.Elapsed.TotalMilliseconds));
     }
 
-    /// <summary>
-    /// 外部烧录工具（AutoLoader 等）会独占同一张 ZLG CAN 卡：先把本程序打开的通道与设备让出去，
-    /// 否则外部工具虽然能连上卡，但收发不到报文（报 0x321 发送 CAN 报文失败）。
-    /// 后续 UDS 步骤用到 CAN 时会按需重新打开，电源输出保持不动。
-    /// </summary>
-    private async Task ReleaseCanForExternalToolAsync()
-    {
-        if (_udsExecutor is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await _udsExecutor.ReleaseCanAsync().ConfigureAwait(false);
-            _ = _dispatcher.BeginInvoke(() =>
-                AddLog("已释放 CAN 卡给外部烧录工具，后续诊断步骤会按需重新打开"));
-        }
-        catch (Exception ex)
-        {
-            _ = _dispatcher.BeginInvoke(() => AddLog($"释放 CAN 卡失败：{ex.Message}"));
-        }
-    }
+    private void LogOnUi(string message) =>
+        _ = _dispatcher.BeginInvoke(() => AddLog(message));
 
     private void OnBatCompleted(
         int index,
@@ -707,6 +710,9 @@ public sealed class SingleStationTestController : IDisposable
             AddLog($"[bat] {line}");
         }
 
+        // Bat 结束后不释放 CAN：通道保持打开，后续诊断步骤继续复用；
+        // 整场测试结束时再由界面统一释放
+
         var isPreOrMain = step.Stage is "PreSeq" or "MainSeq";
         var isPost = string.Equals(step.Stage, "PostSeq", StringComparison.OrdinalIgnoreCase);
         if (!result.Passed && !isPost)
@@ -720,13 +726,13 @@ public sealed class SingleStationTestController : IDisposable
             if (!StopOnNg)
             {
                 AddLog($"步骤 {index + 1} 判定 NG，按设置继续执行后续步骤");
-                Changed?.Invoke();
+                AdvanceAfterCompletion();
                 return;
             }
 
             if (TryMoveToPostSeq("Bat"))
             {
-                Changed?.Invoke();
+                AdvanceAfterCompletion();
                 return;
             }
 
@@ -735,7 +741,7 @@ public sealed class SingleStationTestController : IDisposable
             return;
         }
 
-        Changed?.Invoke();
+        AdvanceAfterCompletion();
     }
 
     /// <summary>启动真实 UDS 步骤；执行器只在首个诊断请求时打开 CAN。</summary>
@@ -811,13 +817,13 @@ public sealed class SingleStationTestController : IDisposable
             if (!StopOnNg)
             {
                 AddLog($"步骤 {index + 1} 判定 NG，按设置继续执行后续步骤");
-                Changed?.Invoke();
+                AdvanceAfterCompletion();
                 return;
             }
 
             if (TryMoveToPostSeq("UDS"))
             {
-                Changed?.Invoke();
+                AdvanceAfterCompletion();
                 return;
             }
 
@@ -826,7 +832,19 @@ public sealed class SingleStationTestController : IDisposable
             return;
         }
 
-        Changed?.Invoke();
+        AdvanceAfterCompletion();
+    }
+
+    /// <summary>步骤刚完成时立即推进到下一步，不再等 650ms 定时器节拍；单步模式仍由操作员手动推进。</summary>
+    private void AdvanceAfterCompletion()
+    {
+        if (_stepMode)
+        {
+            Changed?.Invoke();
+            return;
+        }
+
+        Advance();
     }
 
     private bool TryMoveToPostSeq(string source)

@@ -10,6 +10,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Contains("--can-retry", StringComparer.OrdinalIgnoreCase))
+        {
+            return CanRetryProbe.RunAsync().GetAwaiter().GetResult();
+        }
+
         // 固定时间，避免依赖系统时钟
         var now = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Local);
 
@@ -58,6 +63,8 @@ internal static class Program
         ModelTests.Run();
         // 烧录报告规则
         ReportTests.Run();
+        // AutoLoader config.cfg 的 hex 路径改写
+        FlashToolConfigTests.Run();
         // NP12 工作簿与真实 UDS 执行器（仅内存模拟，不访问硬件）
         Np12Tests.Run();
 

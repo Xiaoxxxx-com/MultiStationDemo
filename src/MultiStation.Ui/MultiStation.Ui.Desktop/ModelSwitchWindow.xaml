@@ -111,7 +111,7 @@
                             <TextBox x:Name="TxtReportDirectory" Height="30" Padding="6,4"
                                      VerticalContentAlignment="Center"
                                      ToolTip="支持 {Model}、{Date} 等占位符；留空表示不生成报告" />
-                            <Button Grid.Column="1" Content="{DynamicResource Loc01463DD05C}" Width="72" Height="30" Margin="8,0,0,0"
+                            <Button x:Name="BtnBrowseReport" Grid.Column="1" Content="{DynamicResource Loc01463DD05C}" Width="72" Height="30" Margin="8,0,0,0"
                                     Click="OnBrowseReportDirectory" />
                         </Grid>
 
